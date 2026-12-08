@@ -246,19 +246,27 @@ export const SystemViews: React.FC<{ tab: NavTab }> = ({ tab }) => {
       const newPreset: CatalogDevicePreset = {
         id: `cat_${Date.now().toString(36)}`,
         kind: catKind,
-        category: catCategory.trim() || (catKind === 'pc' ? 'PC Lắp ráp' : 'Laptop'),
+        category:
+          catCategory.trim() ||
+          (catKind === 'pc'
+            ? 'PC Lắp ráp'
+            : catKind === 'printer'
+            ? 'Máy in Laser / Phun màu'
+            : catKind === 'camera'
+            ? 'Camera WiFi / IP'
+            : 'Laptop'),
         tier: 'Tự tạo',
         label: `${catBrand.trim()} ${catModel.trim()} (${catCpu.trim() || specsText})`,
         brand: catBrand.trim().toUpperCase() || 'CUSTOM',
         model: catModel.trim(),
         cpu: catCpu.trim() || 'Tuỳ chọn',
-        ram: catRam.trim() || '16GB',
-        storage: catStorage.trim() || '512GB NVMe',
+        ram: catRam.trim() || (catKind === 'printer' ? 'Khổ A4 · USB/WiFi' : catKind === 'camera' ? 'WiFi / IP PoE' : '16GB'),
+        storage: catStorage.trim() || (catKind === 'printer' ? 'Mực chuẩn' : catKind === 'camera' ? 'MicroSD / NVR' : '512GB NVMe'),
         gpuOrScreen: catExtra.trim() || 'Chuẩn',
         specs: specsText || catModel.trim(),
         costPrice: Math.max(0, Number(catCost) || 0),
         retailPrice: Math.max(0, Number(catRetail) || 0),
-        warrantyMonths: 6,
+        warrantyMonths: catKind === 'camera' ? 24 : catKind === 'printer' ? 12 : 6,
       };
       updateSettings({
         customHardwarePresets: [...(state.settings.customHardwarePresets || []), newPreset],
@@ -503,7 +511,7 @@ export const SystemViews: React.FC<{ tab: NavTab }> = ({ tab }) => {
             <div>
               <h2 className="font-semibold text-sm flex items-center gap-2">
                 <Laptop className="h-4 w-4 text-amber-400" />
-                <span>Danh mục Dòng máy Catalog Laptop &amp; PC ({visiblePresets.length})</span>
+                <span>Danh mục Dòng máy Catalog (Laptop / PC / Máy in / Camera) ({visiblePresets.length})</span>
               </h2>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 Các mẫu tại đây hiển thị ngay khi Nhập hàng, Lắp ráp PC hoặc chọn cấu hình nhanh trong Kho máy
@@ -535,12 +543,14 @@ export const SystemViews: React.FC<{ tab: NavTab }> = ({ tab }) => {
             >
               <option value="laptop">Laptop</option>
               <option value="pc">PC Lắp ráp</option>
+              <option value="printer">Máy in</option>
+              <option value="camera">Camera</option>
             </select>
             <input
               type="text"
               value={catBrand}
               onChange={(e) => setCatBrand(e.target.value)}
-              placeholder="Hãng (DELL, HP, ASUS...)"
+              placeholder="Hãng (DELL, CANON, EZVIZ...)"
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
             />
             <input
@@ -548,42 +558,60 @@ export const SystemViews: React.FC<{ tab: NavTab }> = ({ tab }) => {
               required
               value={catModel}
               onChange={(e) => setCatModel(e.target.value)}
-              placeholder="Tên dòng máy * (VD: Latitude 5430)"
+              placeholder="Tên dòng máy * (VD: Latitude 5430 / LBP 2900)"
               className="lg:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
             />
             <input
               type="text"
               value={catCategory}
               onChange={(e) => setCatCategory(e.target.value)}
-              placeholder="Nhóm (Văn phòng / Gaming)"
+              placeholder="Nhóm phân khúc"
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
             />
             <input
               type="text"
               value={catCpu}
               onChange={(e) => setCatCpu(e.target.value)}
-              placeholder="CPU (VD: Core i5-1245U)"
+              placeholder={
+                catKind === 'printer'
+                  ? 'Công nghệ in (Laser / Phun)'
+                  : catKind === 'camera'
+                  ? 'Độ nét (3MP / 4MP ColorVu)'
+                  : 'CPU (VD: Core i5-1245U)'
+              }
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
             />
             <input
               type="text"
               value={catRam}
               onChange={(e) => setCatRam(e.target.value)}
-              placeholder="RAM (VD: 16GB DDR4)"
+              placeholder={
+                catKind === 'printer'
+                  ? 'Khổ & Kết nối (A4 / WiFi)'
+                  : catKind === 'camera'
+                  ? 'Kiểu (WiFi 360 / IP PoE)'
+                  : 'RAM (VD: 16GB DDR4)'
+              }
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
             />
             <input
               type="text"
               value={catStorage}
               onChange={(e) => setCatStorage(e.target.value)}
-              placeholder="SSD (VD: 512GB NVMe)"
+              placeholder={
+                catKind === 'printer'
+                  ? 'Mã mực (12A / TN-2385)'
+                  : catKind === 'camera'
+                  ? 'Lưu trữ (MicroSD / NVR)'
+                  : 'SSD (VD: 512GB NVMe)'
+              }
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
             />
             <input
               type="text"
               value={catExtra}
               onChange={(e) => setCatExtra(e.target.value)}
-              placeholder="Màn hình / VGA"
+              placeholder="Màn / VGA / Tốc độ / Hồng ngoại"
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
             />
             <input
@@ -625,6 +653,10 @@ export const SystemViews: React.FC<{ tab: NavTab }> = ({ tab }) => {
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                         p.kind === 'pc'
                           ? 'bg-sky-500/20 text-sky-400'
+                          : p.kind === 'printer'
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : p.kind === 'camera'
+                          ? 'bg-indigo-500/20 text-indigo-400'
                           : 'bg-amber-500/20 text-amber-400'
                       }`}
                     >

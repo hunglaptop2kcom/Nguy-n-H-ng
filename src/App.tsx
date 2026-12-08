@@ -30,9 +30,23 @@ import { SystemViews } from './components/views/SystemViews';
 import { TeamChatView } from './components/views/TeamChatView';
 import { StaffManagementView } from './components/views/StaffManagementView';
 import { MultiDeviceSyncView } from './components/views/MultiDeviceSyncView';
+import { GoogleWorkspaceHubView } from './components/views/GoogleWorkspaceHubView';
+import { QrGeneratorCenterView } from './components/views/QrGeneratorCenterView';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { formatVnd } from './utils/format';
 import { RepairTicket } from './types/erp';
-import { decodeQrSnapshot, QrTicketSnapshot, ticketToSnapshot } from './utils/qrPayload';
+import {
+  decodeInventoryQrSnapshot,
+  decodeOrderQrSnapshot,
+  decodeQrSnapshot,
+  deviceToInventorySnapshot,
+  orderToQrSnapshot,
+  partToInventorySnapshot,
+  QrInventorySnapshot,
+  QrOrderDeliverySnapshot,
+  QrTicketSnapshot,
+  ticketToSnapshot,
+} from './utils/qrPayload';
 import { isCompanyLunchBreakActive } from './utils/dispatchAndSchedule';
 import { canAccessNavTab, getFirstAllowedTab } from './utils/permissions';
 
@@ -86,6 +100,69 @@ const AppShell: React.FC = () => {
     return null;
   });
 
+  const [qrOrderSnapshot, setQrOrderSnapshot] = useState<QrOrderDeliverySnapshot | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('tra-cuu-don');
+    const encoded = params.get('d');
+    if (code && encoded) {
+      const decoded = decodeOrderQrSnapshot(encoded);
+      if (decoded) return decoded;
+    }
+    if (code) {
+      return {
+        kind: 'order',
+        code,
+        orderType: 'pos',
+        cust: 'Khách hàng',
+        phone: '',
+        items: [],
+        total: 0,
+        paid: 0,
+        wMonths: 3,
+        dType: 'delivery',
+        dStatus: 'preparing',
+        created: new Date().toISOString(),
+        store: '2KCom',
+        hotline: '0918 715 595',
+        addr: 'Dĩ An, Bình Dương',
+      };
+    }
+    return null;
+  });
+
+  const [qrInventorySnapshot, setQrInventorySnapshot] = useState<QrInventorySnapshot | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('tra-cuu-kho');
+    const encoded = params.get('d');
+    if (code && encoded) {
+      const decoded = decodeInventoryQrSnapshot(encoded);
+      if (decoded) return decoded;
+    }
+    if (code) {
+      const itemType = params.get('t') === 'device' ? 'device' : 'part';
+      return {
+        kind: itemType,
+        id: '',
+        code,
+        name: `Mặt hàng ${code}`,
+        category: 'Kho hàng 2KCom',
+        specs: 'Đang đồng bộ chi tiết tồn kho...',
+        qty: 0,
+        unit: itemType === 'device' ? 'Chiếc' : 'Cái',
+        location: 'Kho chính',
+        statusLabel: 'Đang tra cứu',
+        costPrice: 0,
+        retailPrice: 0,
+        updatedAt: new Date().toISOString(),
+        store: '2KCom',
+        hotline: '0918 715 595',
+      };
+    }
+    return null;
+  });
+
   const resolvedQrSnapshot = useMemo(() => {
     if (!qrViewSnapshot) return null;
     const liveTicket = state.repairs.find(
@@ -96,6 +173,41 @@ const AppShell: React.FC = () => {
     }
     return qrViewSnapshot;
   }, [qrViewSnapshot, state.repairs, state.settings]);
+
+  const resolvedOrderSnapshot = useMemo(() => {
+    if (!qrOrderSnapshot) return null;
+    const liveOrder = state.orders.find(
+      (o) => o.code.toLowerCase() === qrOrderSnapshot.code.toLowerCase()
+    );
+    if (liveOrder) {
+      return orderToQrSnapshot(liveOrder, state.settings);
+    }
+    return qrOrderSnapshot;
+  }, [qrOrderSnapshot, state.orders, state.settings]);
+
+  const resolvedInventorySnapshot = useMemo(() => {
+    if (!qrInventorySnapshot) return null;
+    if (qrInventorySnapshot.kind === 'device') {
+      const liveDevice = state.devices.find(
+        (d) =>
+          (qrInventorySnapshot.id && d.id === qrInventorySnapshot.id) ||
+          d.imeiOrSerial.toLowerCase() === qrInventorySnapshot.code.toLowerCase()
+      );
+      if (liveDevice) {
+        return deviceToInventorySnapshot(liveDevice, state.settings);
+      }
+    } else {
+      const livePart = state.parts.find(
+        (p) =>
+          (qrInventorySnapshot.id && p.id === qrInventorySnapshot.id) ||
+          p.sku.toLowerCase() === qrInventorySnapshot.code.toLowerCase()
+      );
+      if (livePart) {
+        return partToInventorySnapshot(livePart, state.settings);
+      }
+    }
+    return qrInventorySnapshot;
+  }, [qrInventorySnapshot, state.devices, state.parts, state.settings]);
 
   const handleOpenCustomerQrPreview = (ticket: RepairTicket) => {
     setQrViewSnapshot(ticketToSnapshot(ticket, state.settings));
@@ -174,23 +286,64 @@ const AppShell: React.FC = () => {
       case 'inbound':
         return <InboundView />;
       case 'laptop-inventory':
-        return <DeviceInventoryView key="laptop" kind="laptop" />;
+        return (
+          <DeviceInventoryView
+            key="laptop"
+            kind="laptop"
+            onPreviewInventoryQr={setQrInventorySnapshot}
+            onPreviewOrderQr={setQrOrderSnapshot}
+          />
+        );
       case 'pc-inventory':
-        return <DeviceInventoryView key="pc" kind="pc" />;
+        return (
+          <DeviceInventoryView
+            key="pc"
+            kind="pc"
+            onPreviewInventoryQr={setQrInventorySnapshot}
+            onPreviewOrderQr={setQrOrderSnapshot}
+          />
+        );
+      case 'printer-inventory':
+        return (
+          <DeviceInventoryView
+            key="printer"
+            kind="printer"
+            onPreviewInventoryQr={setQrInventorySnapshot}
+            onPreviewOrderQr={setQrOrderSnapshot}
+          />
+        );
+      case 'camera-inventory':
+        return (
+          <DeviceInventoryView
+            key="camera"
+            kind="camera"
+            onPreviewInventoryQr={setQrInventorySnapshot}
+            onPreviewOrderQr={setQrOrderSnapshot}
+          />
+        );
       case 'warranty-returns':
         return <WarrantyReturnsView onPreviewCustomerQr={handleOpenCustomerQrPreview} />;
       case 'defective-liquidation':
-        return <DeviceInventoryView key="defective" kind="laptop" presetFilter="defective" />;
+        return (
+          <DeviceInventoryView
+            key="defective"
+            kind="laptop"
+            presetFilter="defective"
+            onPreviewInventoryQr={setQrInventorySnapshot}
+            onPreviewOrderQr={setQrOrderSnapshot}
+          />
+        );
       case 'pos':
-        return <PosView key="pos" mode="pos" />;
+        return <PosView key="pos" mode="pos" onPreviewOrderQr={setQrOrderSnapshot} />;
       case 'device-sales':
-        return <PosView key="device-sales" mode="device-sales" />;
+        return <PosView key="device-sales" mode="device-sales" onPreviewOrderQr={setQrOrderSnapshot} />;
       case 'parts-inventory':
         return (
           <PartsInventoryView
             key="parts-all"
             externalAddOpen={quickPartOpen}
             onCloseExternalAdd={() => setQuickPartOpen(false)}
+            onPreviewInventoryQr={setQrInventorySnapshot}
           />
         );
       case 'repair-parts':
@@ -200,6 +353,7 @@ const AppShell: React.FC = () => {
             defaultLowStockOnly
             externalAddOpen={quickPartOpen}
             onCloseExternalAdd={() => setQuickPartOpen(false)}
+            onPreviewInventoryQr={setQrInventorySnapshot}
           />
         );
       case 'customers':
@@ -243,26 +397,48 @@ const AppShell: React.FC = () => {
         return <DiagnosticsView />;
       case 'repair-expenses':
         return <ExpensesView />;
+      case 'qr-center':
+        return (
+          <QrGeneratorCenterView
+            onPreviewCustomerQr={handleOpenCustomerQrPreview}
+            onPreviewOrderQr={setQrOrderSnapshot}
+            onPreviewInventoryQr={setQrInventorySnapshot}
+          />
+        );
       case 'staff':
         return <StaffManagementView onNavigate={setActiveTab} />;
       case 'device-sync':
         return <MultiDeviceSyncView />;
+      case 'workspace-hub':
+        return (
+          <ErrorBoundary>
+            <GoogleWorkspaceHubView />
+          </ErrorBoundary>
+        );
       case 'catalog-admin':
       case 'business-model':
       case 'reports':
       case 'activity-log':
       case 'system-admin':
-        return <SystemViews tab={activeTab} />;
+        return (
+          <ErrorBoundary>
+            <SystemViews tab={activeTab} />
+          </ErrorBoundary>
+        );
     }
   };
 
-  if (resolvedQrSnapshot) {
+  if (resolvedQrSnapshot || resolvedOrderSnapshot || resolvedInventorySnapshot) {
     return (
       <>
         <CustomerQrPortalView
           snapshot={resolvedQrSnapshot}
+          orderSnapshot={resolvedOrderSnapshot}
+          inventorySnapshot={resolvedInventorySnapshot}
           onExitToAdmin={() => {
             setQrViewSnapshot(null);
+            setQrOrderSnapshot(null);
+            setQrInventorySnapshot(null);
             if (typeof window !== 'undefined' && window.location.search) {
               window.history.replaceState({}, '', window.location.pathname);
             }
@@ -407,13 +583,21 @@ const AppShell: React.FC = () => {
 
               {quickLookupResults.devices.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="font-semibold text-emerald-400">Laptop &amp; PC</div>
+                  <div className="font-semibold text-emerald-400">Laptop / PC / Máy in / Camera</div>
                   {quickLookupResults.devices.map((d) => (
                     <button
                       key={d.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab(d.kind === 'laptop' ? 'laptop-inventory' : 'pc-inventory');
+                        setActiveTab(
+                          d.kind === 'laptop'
+                            ? 'laptop-inventory'
+                            : d.kind === 'pc'
+                            ? 'pc-inventory'
+                            : d.kind === 'printer'
+                            ? 'printer-inventory'
+                            : 'camera-inventory'
+                        );
                         setLookupOpen(false);
                       }}
                       className="w-full flex justify-between items-center rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 text-left hover:border-amber-500"

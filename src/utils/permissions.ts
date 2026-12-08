@@ -187,6 +187,8 @@ export const NAV_TAB_REQUIRED_PERMISSION: Record<NavTab, AppPermission> = {
   inbound: 'tab:inventory',
   'laptop-inventory': 'tab:inventory',
   'pc-inventory': 'tab:inventory',
+  'printer-inventory': 'tab:inventory',
+  'camera-inventory': 'tab:inventory',
   pos: 'tab:sales-pos',
   'parts-inventory': 'tab:inventory',
   'device-sales': 'tab:sales-pos',
@@ -203,9 +205,11 @@ export const NAV_TAB_REQUIRED_PERMISSION: Record<NavTab, AppPermission> = {
   'catalog-admin': 'tab:admin',
   'business-model': 'tab:finance',
   reports: 'tab:finance',
+  'qr-center': 'tab:repairs',
   'activity-log': 'tab:admin',
   staff: 'tab:staff',
   'device-sync': 'tab:device-sync',
+  'workspace-hub': 'tab:overview',
   'system-admin': 'tab:admin',
 };
 

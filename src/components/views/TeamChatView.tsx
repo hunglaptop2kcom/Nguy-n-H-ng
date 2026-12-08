@@ -15,9 +15,12 @@ import {
   ExternalLink,
   Bot,
   Coffee,
+  CalendarClock,
+  PhoneCall,
+  PackageCheck,
 } from 'lucide-react';
 import { JobLocationType, NavTab, ServiceJobData } from '../../types/erp';
-import { useErpStore } from '../../store/useErpStore';
+import { getLocalTodayKey, useErpStore } from '../../store/useErpStore';
 import { formatDateTime, formatVnd } from '../../utils/format';
 import {
   computeDefaultFixedCommission,
@@ -57,6 +60,9 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
     completeChatJob,
     releaseOrReopenChatJob,
     extendChatJobDeadline,
+    updateChatJobMeta,
+    receiveOnsiteJobToWorkflow,
+    checkInStaffAttendance,
     autoAssignOpenJobs,
     updateSettings,
   } = useErpStore();
@@ -67,8 +73,15 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
   const [messageText, setMessageText] = useState('');
   const [postJobOpen, setPostJobOpen] = useState(false);
 
+  // Inline Call & Appointment Edit State
+  const [editingScheduleMsgId, setEditingScheduleMsgId] = useState<string | null>(null);
+  const [scheduleDraft, setScheduleDraft] = useState('');
+  const [loggingCallMsgId, setLoggingCallMsgId] = useState<string | null>(null);
+  const [callNoteDraft, setCallNoteDraft] = useState('');
+
   // Post Job Form
   const [selectedRepairId, setSelectedRepairId] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [jobDevice, setJobDevice] = useState('');
   const [jobIssue, setJobIssue] = useState('');
@@ -79,6 +92,7 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
   const [jobCustomerPhone, setJobCustomerPhone] = useState('');
   const [jobCustomerAddress, setJobCustomerAddress] = useState('');
   const [jobMapUrl, setJobMapUrl] = useState('');
+  const [jobScheduledAt, setJobScheduledAt] = useState('');
   const [jobManualCommInput, setJobManualCommInput] = useState<string>('');
   const [jobLinkedCode, setJobLinkedCode] = useState('');
   const [jobNote, setJobNote] = useState('');
@@ -146,6 +160,23 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
     }
   };
 
+  const todayKey = getLocalTodayKey(new Date(nowMs));
+  const actorAttendance = (state.attendanceRecords || []).find(
+    (a) => a.date === todayKey && a.staffName === activeActor
+  );
+  const isActorCheckedIn = actorAttendance?.status === 'working';
+  const requireCheckIn = state.settings.requireCheckInForJobs !== false;
+
+  const handlePickExistingCustomer = (customerId: string) => {
+    setSelectedCustomerId(customerId);
+    const cust = state.customers.find((c) => c.id === customerId);
+    if (cust) {
+      setJobCustomerName(cust.name);
+      setJobCustomerPhone(cust.phone);
+      if (cust.address) setJobCustomerAddress(cust.address);
+    }
+  };
+
   const handleSubmitJob = (e: React.FormEvent) => {
     e.preventDefault();
     if (!jobTitle.trim() || !jobDevice.trim()) return;
@@ -164,11 +195,13 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
       customerPhone: jobCustomerPhone,
       customerAddress: jobCustomerAddress,
       mapUrl: jobMapUrl,
+      scheduledAt: jobScheduledAt ? new Date(jobScheduledAt).toISOString() : undefined,
       manualCommission: parsedManual,
       linkedTicketCode: jobLinkedCode,
       note: jobNote,
     });
     setSelectedRepairId('');
+    setSelectedCustomerId('');
     setJobTitle('');
     setJobDevice('');
     setJobIssue('');
@@ -177,6 +210,7 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
     setJobCustomerPhone('');
     setJobCustomerAddress('');
     setJobMapUrl('');
+    setJobScheduledAt('');
     setJobManualCommInput('');
     setJobLinkedCode('');
     setJobNote('');
@@ -219,6 +253,66 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
           )}
         </div>
       </div>
+
+      {/* Attendance Check-in Gate Banner */}
+      {requireCheckIn && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            isActorCheckedIn
+              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+              : actorAttendance?.status === 'checked_out'
+              ? 'border-slate-500/40 bg-slate-500/10 text-slate-300'
+              : 'border-rose-500/45 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Clock className="h-4 w-4 shrink-0" />
+            {isActorCheckedIn ? (
+              <span>
+                <strong>{activeActor}</strong> đã chấm công đầu ngày lúc{' '}
+                <strong className="font-mono">
+                  {new Date(actorAttendance!.checkInAt).toLocaleTimeString('vi-VN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </strong>{' '}
+                · Đủ điều kiện nhận kèo!
+                {(actorAttendance?.lateMinutes ?? 0) > 0 && (
+                  <span className="ml-1.5 text-amber-300">
+                    (Trễ {actorAttendance?.lateMinutes} phút)
+                  </span>
+                )}
+              </span>
+            ) : actorAttendance?.status === 'checked_out' ? (
+              <span>
+                <strong>{activeActor}</strong> đã chốt ca cuối ngày hôm nay. Bấm chấm công lại nếu tăng ca hoặc cần nhận thêm kèo.
+              </span>
+            ) : (
+              <span>
+                <strong>{activeActor} chưa chấm công ngày mới</strong> — Quy định công ty yêu cầu bấm chấm công đầu ngày trước khi nhận kèo!
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {!isActorCheckedIn && (
+              <button
+                type="button"
+                onClick={() => checkInStaffAttendance(activeActor)}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
+              >
+                Chấm công ngày mới ngay
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('staff')}
+              className="rounded-lg border border-slate-500/40 px-2.5 py-1.5 text-[11px] font-medium hover:border-amber-400 whitespace-nowrap"
+            >
+              Mở Bảng chấm công
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Auto-Dispatch & Company Lunch Break Bar */}
       {(() => {
@@ -401,14 +495,34 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
                               type="button"
                               onClick={() =>
                                 onNavigate(
-                                  job.locationType === 'onsite' ? 'quick-repair' : 'repair-workflow'
+                                  job.locationType === 'onsite' && !job.receivedToShopAt
+                                    ? 'quick-repair'
+                                    : 'repair-workflow'
                                 )
                               }
                               className="font-mono text-[11px] text-sky-400 hover:underline"
                             >
-                              {job.locationType === 'onsite' ? 'Sửa nhanh: ' : 'Phiếu: '}
+                              {job.locationType === 'onsite' && !job.receivedToShopAt
+                                ? 'Sửa nhanh: '
+                                : 'Phiếu: '}
                               {job.linkedTicketCode}
                             </button>
+                          )}
+                          {job.receivedToShopAt && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate('repair-workflow')}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                            >
+                              <PackageCheck className="h-3 w-3" />
+                              <span>Đã nhận máy về tiệm ({formatDateTime(job.receivedToShopAt)})</span>
+                            </button>
+                          )}
+                          {job.scheduledAt && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                              <CalendarClock className="h-3 w-3" />
+                              <span>Hẹn: {formatDateTime(job.scheduledAt)}</span>
+                            </span>
                           )}
                         </div>
                         <span className="text-[11px] text-slate-400">
@@ -425,6 +539,26 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
                           Thiết bị: <strong>{job.deviceName}</strong> · Lỗi:{' '}
                           <span className="text-rose-400">{job.issue}</span>
                         </div>
+                        {(job.customerName || job.customerPhone) && (
+                          <div className="text-[11px] text-slate-300 mt-1 flex flex-wrap items-center gap-2">
+                            <span>
+                              Khách hàng: <strong className="text-amber-300">{job.customerName || 'Khách'}</strong>
+                            </span>
+                            {job.customerPhone && (
+                              <span className="font-mono text-emerald-400">{job.customerPhone}</span>
+                            )}
+                            {job.calledCustomerAt && (
+                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                ✓ Đã gọi lúc{' '}
+                                {new Date(job.calledCustomerAt).toLocaleTimeString('vi-VN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                                {job.callNote ? ` · ${job.callNote}` : ''}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {msg.content && (
                           <div className="text-[11px] text-slate-400 mt-1">{msg.content}</div>
                         )}
@@ -448,6 +582,76 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
                                 <ExternalLink className="h-3 w-3" />
                               </a>
                             )}
+                          </div>
+                        )}
+
+                        {/* Inline Call Logger */}
+                        {loggingCallMsgId === msg.id && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2 text-xs">
+                            <input
+                              type="text"
+                              value={callNoteDraft}
+                              onChange={(e) => setCallNoteDraft(e.target.value)}
+                              placeholder="Ghi chú cuộc gọi (VD: Khách hẹn 15h có nhà, đã báo giá)..."
+                              className="flex-1 min-w-[180px] rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateChatJobMeta(msg.id, {
+                                  calledCustomerAt: new Date().toISOString(),
+                                  callNote: callNoteDraft.trim() || 'Đã liên hệ xác nhận khách',
+                                });
+                                setLoggingCallMsgId(null);
+                                setCallNoteDraft('');
+                              }}
+                              className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                            >
+                              Lưu đã gọi
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLoggingCallMsgId(null)}
+                              className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300"
+                            >
+                              Huỷ
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Inline Appointment Time Editor */}
+                        {editingScheduleMsgId === msg.id && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-500/35 bg-indigo-500/10 p-2 text-xs">
+                            <span className="text-[11px] text-indigo-300 font-medium">
+                              Giờ hẹn khách:
+                            </span>
+                            <input
+                              type="datetime-local"
+                              value={scheduleDraft}
+                              onChange={(e) => setScheduleDraft(e.target.value)}
+                              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateChatJobMeta(msg.id, {
+                                  scheduledAt: scheduleDraft
+                                    ? new Date(scheduleDraft).toISOString()
+                                    : '',
+                                });
+                                setEditingScheduleMsgId(null);
+                              }}
+                              className="rounded bg-indigo-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-400"
+                            >
+                              Lưu lịch hẹn
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingScheduleMsgId(null)}
+                              className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300"
+                            >
+                              Huỷ
+                            </button>
                           </div>
                         )}
                       </div>
@@ -519,6 +723,63 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
+                          {job.customerPhone && (
+                            <a
+                              href={`tel:${job.customerPhone.replace(/[^0-9+]/g, '')}`}
+                              onClick={() => {
+                                setLoggingCallMsgId(msg.id);
+                                setCallNoteDraft(job.callNote || '');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                            >
+                              <PhoneCall className="h-3 w-3" />
+                              <span>Gọi khách</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLoggingCallMsgId(loggingCallMsgId === msg.id ? null : msg.id);
+                              setCallNoteDraft(job.callNote || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-emerald-400"
+                          >
+                            <PhoneCall className="h-3 w-3 text-emerald-400" />
+                            <span>Log gọi</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingScheduleMsgId(
+                                editingScheduleMsgId === msg.id ? null : msg.id
+                              );
+                              if (job.scheduledAt) {
+                                const d = new Date(job.scheduledAt);
+                                const pad = (n: number) => String(n).padStart(2, '0');
+                                setScheduleDraft(
+                                  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+                                );
+                              } else {
+                                setScheduleDraft('');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/20"
+                          >
+                            <CalendarClock className="h-3 w-3" />
+                            <span>Hẹn giờ</span>
+                          </button>
+                          {job.locationType === 'onsite' &&
+                            !job.receivedToShopAt &&
+                            job.status !== 'completed' && (
+                              <button
+                                type="button"
+                                onClick={() => receiveOnsiteJobToWorkflow(msg.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500 hover:text-slate-950"
+                              >
+                                <PackageCheck className="h-3.5 w-3.5" />
+                                <span>Nhận máy về tiệm</span>
+                              </button>
+                            )}
                           {canClaim && (
                             <button
                               type="button"
@@ -619,6 +880,78 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
               <span>Gửi tin</span>
             </button>
           </form>
+
+          {/* Claimed Jobs Staff List directly below Chat Box */}
+          <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0b111b] p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <UserCheck className="h-4 w-4 text-sky-400" />
+                <span>Danh sách Nhân viên đang nhận kèo ({claimedJobs.length})</span>
+              </h3>
+              <span className="text-[11px] text-slate-400">
+                Đồng bộ tự động với Tổng quan &amp; Bảng chấm công
+              </span>
+            </div>
+
+            {claimedJobs.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-800 py-4 text-center text-[11px] text-slate-400">
+                Chưa có nhân viên nào đang giữ kèo. Khi có kèo được nhận, danh sách sẽ hiển thị ngay tại đây.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {claimedJobs.map((m) => {
+                  const job = m.job!;
+                  const rem = job.deadlineAt ? new Date(job.deadlineAt).getTime() - nowMs : 0;
+                  const overdue = rem <= 0;
+                  return (
+                    <div
+                      key={`claimed-row-${m.id}`}
+                      className={`rounded-lg border p-2.5 text-xs space-y-1.5 ${
+                        overdue
+                          ? 'border-rose-500/45 bg-rose-500/10'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-bold text-amber-400 truncate">{job.claimedBy}</span>
+                          <span className="font-mono text-[10px] text-slate-400">({job.code})</span>
+                        </div>
+                        <span
+                          className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+                            overdue ? 'text-rose-400' : 'text-emerald-400'
+                          }`}
+                        >
+                          {overdue ? 'QUÁ HẠN 1H' : formatCountdownMs(rem)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-700 dark:text-slate-200 truncate">
+                        {job.title} · <span className="text-slate-400">{formatJobLocationLabel(job.locationType)}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                        <span>
+                          Khách: <strong className="text-slate-200">{job.customerName || '—'}</strong>
+                          {job.customerPhone ? ` (${job.customerPhone})` : ''}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {job.receivedToShopAt && (
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300 font-semibold">
+                              📦 Đã nhận về tiệm
+                            </span>
+                          )}
+                          {job.scheduledAt && (
+                            <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-indigo-300">
+                              Hẹn {new Date(job.scheduledAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right Panel: Active 1-Hour Timers & Quick Staff Switcher */}
@@ -868,13 +1201,28 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
             </div>
           </div>
 
-          {jobLocationType === 'onsite' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3">
-              <div className="sm:col-span-2 text-[11px] font-semibold text-amber-300">
-                Khách sửa tận nơi: Hệ thống sẽ tự động lập phiếu vào mục Sửa chữa nhanh (Bấm &quot;Nhận máy về&quot; để chuyển sang Quy trình sửa chữa)
-              </div>
+          {/* Customer Sync Section (ALL jobs auto-sync to state.customers) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-emerald-400">
+                Thông tin Khách hàng (Tự động đồng bộ vào mục Khách hàng toàn app)
+              </span>
+              <select
+                value={selectedCustomerId}
+                onChange={(e) => handlePickExistingCustomer(e.target.value)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px]"
+              >
+                <option value="">— Chọn nhanh từ danh bạ khách ({state.customers.length}) —</option>
+                {state.customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} · {c.phone}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
-                <label className="block font-medium text-slate-300 mb-1">Tên khách hàng tận nơi</label>
+                <label className="block font-medium text-slate-300 mb-1">Tên khách hàng</label>
                 <input
                   type="text"
                   value={jobCustomerName}
@@ -893,8 +1241,24 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono"
                 />
               </div>
+              <div>
+                <label className="block font-medium text-slate-300 mb-1">
+                  Thời gian hẹn khách (Chỉnh tay)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={jobScheduledAt}
+                  onChange={(e) => setJobScheduledAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono"
+                />
+              </div>
             </div>
-          )}
+            {jobLocationType === 'onsite' && (
+              <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-semibold text-amber-300">
+                Khách sửa tận nơi: Hệ thống sẽ tự động lập phiếu vào mục Sửa chữa nhanh (Bấm &quot;Nhận máy về tiệm&quot; trên chat hoặc phiếu để chuyển sang Quy trình sửa chữa)
+              </div>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

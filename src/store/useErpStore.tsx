@@ -2,7 +2,10 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { createSeedState } from '../data/seedData';
 import {
   ActivityLog,
+  AttendanceRecord,
   Customer,
+  CustomerTier,
+  DeliveryStatus,
   DeviceItem,
   ErpState,
   JobLocationType,
@@ -23,6 +26,7 @@ import {
 } from '../types/erp';
 import { addMonthsIso, generateId, generateTicketCode } from '../utils/format';
 import {
+  buildAttendanceEodTelegramReport,
   buildJobLifecycleRealtimeDetail,
   buildRealtimeTelegramReport,
   buildRepairRealtimeDetail,
@@ -88,9 +92,15 @@ interface ErpContextValue {
     paidAmount: number;
     paymentMethod: SalesOrder['paymentMethod'];
     warrantyMonths: number;
+    deliveryType?: 'pickup' | 'delivery';
+    deliveryStatus?: DeliveryStatus;
+    deliveryAddress?: string;
+    deliveryMapUrl?: string;
+    deliveryStaffName?: string;
+    deliveryNote?: string;
   }) => SalesOrder | null;
 
-  // POS Checkout
+  // POS Checkout & Order Delivery
   checkoutPos: (payload: {
     customerId?: string;
     customerName: string;
@@ -99,7 +109,25 @@ interface ErpContextValue {
     discount: number;
     paidAmount: number;
     paymentMethod: SalesOrder['paymentMethod'];
+    warrantyMonths?: number;
+    deliveryType?: 'pickup' | 'delivery';
+    deliveryStatus?: DeliveryStatus;
+    deliveryAddress?: string;
+    deliveryMapUrl?: string;
+    deliveryStaffName?: string;
+    deliveryNote?: string;
   }) => SalesOrder | null;
+  updateOrderDelivery: (
+    orderId: string,
+    patch: {
+      deliveryType?: 'pickup' | 'delivery';
+      deliveryStatus?: DeliveryStatus;
+      deliveryAddress?: string;
+      deliveryMapUrl?: string;
+      deliveryStaffName?: string;
+      deliveryNote?: string;
+    }
+  ) => void;
 
   // Repairs
   createRepairTicket: (payload: {
@@ -205,10 +233,24 @@ interface ErpContextValue {
     customerPhone?: string;
     customerAddress?: string;
     mapUrl?: string;
+    scheduledAt?: string;
     manualCommission?: number;
     linkedTicketCode?: string;
     note?: string;
   }) => void;
+  updateChatJobMeta: (
+    messageId: string,
+    patch: {
+      scheduledAt?: string;
+      calledCustomerAt?: string;
+      callNote?: string;
+      customerName?: string;
+      customerPhone?: string;
+      customerAddress?: string;
+      mapUrl?: string;
+    }
+  ) => void;
+  receiveOnsiteJobToWorkflow: (messageId: string) => RepairTicket | null;
   claimChatJob: (messageId: string) => boolean;
   completeChatJob: (messageId: string) => void;
   releaseOrReopenChatJob: (messageId: string, reason?: string) => void;
@@ -218,6 +260,12 @@ interface ErpContextValue {
     manualCommission: number | undefined,
     commissionNote?: string
   ) => void;
+
+  // Attendance & Working Hours (Chấm công)
+  checkInStaffAttendance: (staffNameOverride?: string, note?: string) => AttendanceRecord | null;
+  checkOutStaffAttendance: (staffNameOverride?: string, note?: string) => Promise<AttendanceRecord | null>;
+  updateAttendanceRecord: (id: string, patch: Partial<AttendanceRecord>) => void;
+
   sendTelegramReport: (payload: {
     type: TelegramReportLog['type'];
     title: string;
@@ -234,6 +282,49 @@ interface ErpContextValue {
 
 const ErpContext = createContext<ErpContextValue | null>(null);
 
+export function getLocalTodayKey(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseHmToMinutes(hm?: string, fallbackMinutes = 480): number {
+  if (!hm || !/^\d{1,2}:\d{2}$/.test(hm.trim())) return fallbackMinutes;
+  const [h, m] = hm.trim().split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return fallbackMinutes;
+  return h * 60 + m;
+}
+
+function recomputeCustomerTiers(
+  customers: Customer[],
+  repairs: RepairTicket[],
+  orders: SalesOrder[],
+  chatMessages: TeamChatMessage[]
+): Customer[] {
+  return customers.map((c) => {
+    // Preserve special B2B / prospect roles
+    if (c.tier === 'technician' || c.tier === 'agency' || c.tier === 'potential') {
+      return c;
+    }
+    const repairCount = repairs.filter((r) => r.customerId === c.id).length;
+    const orderCount = orders.filter((o) => o.customerId === c.id).length;
+    const jobCount = chatMessages.filter(
+      (m) => m.type === 'job' && m.job?.customerId === c.id
+    ).length;
+    const totalInteractions = repairCount + orderCount + jobCount;
+
+    let nextTier: CustomerTier = c.tier;
+    if (totalInteractions >= 5 || c.totalSpent >= 10_000_000) {
+      nextTier = 'vip';
+    } else if (
+      (totalInteractions >= 2 || c.totalSpent >= 3_000_000) &&
+      c.tier !== 'vip'
+    ) {
+      nextTier = 'loyal';
+    }
+    return nextTier !== c.tier ? { ...c, tier: nextTier } : c;
+  });
+}
+
 function loadInitialState(): ErpState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -245,6 +336,20 @@ function loadInitialState(): ErpState {
         }
         if (!Array.isArray(parsed.telegramReports)) {
           parsed.telegramReports = [];
+        }
+        if (!Array.isArray(parsed.attendanceRecords)) {
+          parsed.attendanceRecords = createSeedState().attendanceRecords || [];
+        }
+        if (parsed.settings) {
+          parsed.settings = {
+            ...parsed.settings,
+            workShiftStart: parsed.settings.workShiftStart || '08:00',
+            workShiftEnd: parsed.settings.workShiftEnd || '17:30',
+            requireCheckInForJobs:
+              parsed.settings.requireCheckInForJobs !== undefined
+                ? parsed.settings.requireCheckInForJobs
+                : true,
+          };
         }
         if (Array.isArray(parsed.staff)) {
           const fallbackIso = new Date(Date.now() - 16 * 60 * 1000).toISOString();
@@ -301,6 +406,9 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...incoming,
         chatMessages: Array.isArray(incoming.chatMessages) ? incoming.chatMessages : [],
         telegramReports: Array.isArray(incoming.telegramReports) ? incoming.telegramReports : [],
+        attendanceRecords: Array.isArray(incoming.attendanceRecords)
+          ? incoming.attendanceRecords
+          : [],
       };
       lastSyncedJsonRef.current = JSON.stringify(normalized);
       setState(normalized);
@@ -395,23 +503,40 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customers: Customer[],
     customerId: string | undefined,
     name: string,
-    phone: string
+    phone: string,
+    extra?: { address?: string; note?: string }
   ): { customers: Customer[]; customer: Customer } => {
+    const cleanedName = name.trim();
+    const cleanedPhone = phone.trim();
     const existing =
       (customerId && customers.find((c) => c.id === customerId)) ||
-      (phone && phone !== '0' && customers.find((c) => c.phone === phone)) ||
-      customers.find((c) => c.name.toLowerCase() === name.trim().toLowerCase());
+      (cleanedPhone && cleanedPhone !== '0' && customers.find((c) => c.phone === cleanedPhone)) ||
+      (cleanedName && customers.find((c) => c.name.toLowerCase() === cleanedName.toLowerCase()));
 
     if (existing) {
+      if (
+        (extra?.address && !existing.address) ||
+        (extra?.note && !existing.note)
+      ) {
+        const updated: Customer = {
+          ...existing,
+          address: existing.address || extra.address?.trim() || '',
+          note: existing.note || extra.note?.trim() || '',
+        };
+        return {
+          customers: customers.map((c) => (c.id === existing.id ? updated : c)),
+          customer: updated,
+        };
+      }
       return { customers, customer: existing };
     }
     const created: Customer = {
       id: generateId('cust'),
-      name: name.trim() || 'Khách lẻ',
-      phone: phone.trim() || '0',
-      address: '',
+      name: cleanedName || 'Khách lẻ',
+      phone: cleanedPhone || '0',
+      address: extra?.address?.trim() || '',
       tier: 'new',
-      note: '',
+      note: extra?.note?.trim() || '',
       totalSpent: 0,
       totalPaid: 0,
       devicesBought: 0,
@@ -538,12 +663,20 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           id: generateId('dev'),
           importedAt: now,
         };
+        const kindLabel =
+          device.kind === 'laptop'
+            ? 'Laptop'
+            : device.kind === 'pc'
+            ? 'PC'
+            : device.kind === 'printer'
+            ? 'Máy in'
+            : 'Camera';
         const receipt = {
           id: generateId('inb'),
           code: generateTicketCode('PN'),
           receiptType: 'device' as const,
           supplier: device.supplier || 'Nhập lẻ',
-          summary: `Nhập ${device.kind === 'laptop' ? 'Laptop' : 'PC'} ${device.brand} ${device.model} (${device.imeiOrSerial})`,
+          summary: `Nhập ${kindLabel} ${device.brand} ${device.model} (${device.imeiOrSerial})`,
           totalQty: 1,
           totalCost: device.costPrice,
           staffName: activeActor,
@@ -741,6 +874,12 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paidAmount: number;
       paymentMethod: SalesOrder['paymentMethod'];
       warrantyMonths: number;
+      deliveryType?: 'pickup' | 'delivery';
+      deliveryStatus?: DeliveryStatus;
+      deliveryAddress?: string;
+      deliveryMapUrl?: string;
+      deliveryStaffName?: string;
+      deliveryNote?: string;
     }): SalesOrder | null => {
       let createdOrder: SalesOrder | null = null;
       setState((prev) => {
@@ -750,12 +889,14 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev.customers,
           payload.customerId,
           payload.customerName,
-          payload.customerPhone
+          payload.customerPhone,
+          { address: payload.deliveryAddress }
         );
         const now = new Date().toISOString();
         const taxRate = prev.settings.taxRatePercent || 0;
         const taxAmount = Math.round((payload.finalPrice * taxRate) / 100);
         const total = payload.finalPrice + taxAmount;
+        const isDelivery = payload.deliveryType === 'delivery';
 
         const order: SalesOrder = {
           id: generateId('ord'),
@@ -782,12 +923,21 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           total,
           paidAmount: payload.paidAmount,
           paymentMethod: payload.paymentMethod,
+          warrantyMonths: payload.warrantyMonths,
+          deliveryType: payload.deliveryType || 'pickup',
+          deliveryStatus: isDelivery ? payload.deliveryStatus || 'preparing' : undefined,
+          deliveryAddress: isDelivery ? payload.deliveryAddress?.trim() || customer.address || undefined : undefined,
+          deliveryMapUrl: isDelivery ? sanitizeMapUrl(payload.deliveryMapUrl, payload.deliveryAddress) : undefined,
+          deliveryStaffName: isDelivery ? payload.deliveryStaffName?.trim() || activeActor : undefined,
+          deliveryNote: isDelivery ? payload.deliveryNote?.trim() || undefined : undefined,
+          deliveredAt: isDelivery && payload.deliveryStatus === 'delivered' ? now : undefined,
           staffName: activeActor,
           createdAt: now,
         };
         createdOrder = order;
+        const nextOrders = [order, ...prev.orders];
 
-        const nextCustomers = nextCustomersRaw.map((c) =>
+        const updatedCustomers = nextCustomersRaw.map((c) =>
           c.id === customer.id
             ? {
                 ...c,
@@ -796,6 +946,12 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 devicesBought: c.devicesBought + 1,
               }
             : c
+        );
+        const nextCustomers = recomputeCustomerTiers(
+          updatedCustomers,
+          prev.repairs,
+          nextOrders,
+          prev.chatMessages
         );
 
         const nextDevices = prev.devices.map((d) =>
@@ -814,8 +970,13 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...prev,
           devices: nextDevices,
           customers: nextCustomers,
-          orders: [order, ...prev.orders],
-          logs: appendLog(prev, 'Bán máy & Xuất kho', 'Xuất bán máy', `${order.code} - ${dev.brand} ${dev.model} (${total.toLocaleString('vi-VN')}đ)`),
+          orders: nextOrders,
+          logs: appendLog(
+            prev,
+            'Bán máy & Xuất kho',
+            isDelivery ? 'Xuất bán & Giao tận nơi' : 'Xuất bán máy',
+            `${order.code} - ${dev.brand} ${dev.model} (${total.toLocaleString('vi-VN')}đ)`
+          ),
         };
       });
       notify('Đã xuất kho và tạo hóa đơn bán máy');
@@ -824,7 +985,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeActor, appendLog, notify]
   );
 
-  // --- POS Checkout ---
+  // --- POS Checkout & Order Delivery ---
   const checkoutPos = useCallback(
     (payload: {
       customerId?: string;
@@ -834,6 +995,13 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       discount: number;
       paidAmount: number;
       paymentMethod: SalesOrder['paymentMethod'];
+      warrantyMonths?: number;
+      deliveryType?: 'pickup' | 'delivery';
+      deliveryStatus?: DeliveryStatus;
+      deliveryAddress?: string;
+      deliveryMapUrl?: string;
+      deliveryStaffName?: string;
+      deliveryNote?: string;
     }): SalesOrder | null => {
       if (!payload.cart.length) return null;
       let createdOrder: SalesOrder | null = null;
@@ -842,7 +1010,8 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev.customers,
           payload.customerId,
           payload.customerName,
-          payload.customerPhone
+          payload.customerPhone,
+          { address: payload.deliveryAddress }
         );
         const lineItems: OrderLineItem[] = [];
         const qtyMap = new Map<string, number>();
@@ -868,6 +1037,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const taxAmount = Math.round((afterDiscount * (prev.settings.taxRatePercent || 0)) / 100);
         const total = afterDiscount + taxAmount;
         const now = new Date().toISOString();
+        const isDelivery = payload.deliveryType === 'delivery';
 
         const order: SalesOrder = {
           id: generateId('ord'),
@@ -883,10 +1053,19 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           total,
           paidAmount: payload.paidAmount,
           paymentMethod: payload.paymentMethod,
+          warrantyMonths: payload.warrantyMonths ?? 3,
+          deliveryType: payload.deliveryType || 'pickup',
+          deliveryStatus: isDelivery ? payload.deliveryStatus || 'preparing' : undefined,
+          deliveryAddress: isDelivery ? payload.deliveryAddress?.trim() || customer.address || undefined : undefined,
+          deliveryMapUrl: isDelivery ? sanitizeMapUrl(payload.deliveryMapUrl, payload.deliveryAddress) : undefined,
+          deliveryStaffName: isDelivery ? payload.deliveryStaffName?.trim() || activeActor : undefined,
+          deliveryNote: isDelivery ? payload.deliveryNote?.trim() || undefined : undefined,
+          deliveredAt: isDelivery && payload.deliveryStatus === 'delivered' ? now : undefined,
           staffName: activeActor,
           createdAt: now,
         };
         createdOrder = order;
+        const nextOrders = [order, ...prev.orders];
 
         const nextParts = prev.parts.map((p) => {
           const used = qtyMap.get(p.id);
@@ -894,7 +1073,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return { ...p, qty: Math.max(0, p.qty - used), updatedAt: now };
         });
 
-        const nextCustomers = nextCustomersRaw.map((c) =>
+        const updatedCustomers = nextCustomersRaw.map((c) =>
           c.id === customer.id
             ? {
                 ...c,
@@ -903,19 +1082,83 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             : c
         );
+        const nextCustomers = recomputeCustomerTiers(
+          updatedCustomers,
+          prev.repairs,
+          nextOrders,
+          prev.chatMessages
+        );
 
         return {
           ...prev,
           parts: nextParts,
           customers: nextCustomers,
-          orders: [order, ...prev.orders],
-          logs: appendLog(prev, 'Bán Phụ Kiện (POS)', 'Thanh toán POS', `${order.code} - ${total.toLocaleString('vi-VN')}đ`),
+          orders: nextOrders,
+          logs: appendLog(
+            prev,
+            'Bán Phụ Kiện (POS)',
+            isDelivery ? 'Thanh toán POS & Giao tận nơi' : 'Thanh toán POS',
+            `${order.code} - ${total.toLocaleString('vi-VN')}đ`
+          ),
         };
       });
       notify('Thanh toán POS thành công');
       return createdOrder;
     },
     [activeActor, appendLog, notify]
+  );
+
+  const updateOrderDelivery = useCallback(
+    (
+      orderId: string,
+      patch: {
+        deliveryType?: 'pickup' | 'delivery';
+        deliveryStatus?: DeliveryStatus;
+        deliveryAddress?: string;
+        deliveryMapUrl?: string;
+        deliveryStaffName?: string;
+        deliveryNote?: string;
+      }
+    ) => {
+      setState((prev) => {
+        const target = prev.orders.find((o) => o.id === orderId);
+        if (!target) return prev;
+        const now = new Date().toISOString();
+        const nextStatus = patch.deliveryStatus ?? target.deliveryStatus;
+        const nextAddr =
+          patch.deliveryAddress !== undefined ? patch.deliveryAddress.trim() : target.deliveryAddress;
+        const updated: SalesOrder = {
+          ...target,
+          deliveryType: patch.deliveryType ?? target.deliveryType ?? 'delivery',
+          deliveryStatus: nextStatus,
+          deliveryAddress: nextAddr,
+          deliveryMapUrl:
+            patch.deliveryMapUrl !== undefined
+              ? sanitizeMapUrl(patch.deliveryMapUrl, nextAddr)
+              : target.deliveryMapUrl,
+          deliveryStaffName:
+            patch.deliveryStaffName !== undefined
+              ? patch.deliveryStaffName.trim()
+              : target.deliveryStaffName,
+          deliveryNote:
+            patch.deliveryNote !== undefined ? patch.deliveryNote.trim() : target.deliveryNote,
+          deliveredAt:
+            nextStatus === 'delivered' ? target.deliveredAt || now : target.deliveredAt,
+        };
+        return {
+          ...prev,
+          orders: prev.orders.map((o) => (o.id === orderId ? updated : o)),
+          logs: appendLog(
+            prev,
+            'Giao hàng tận nơi',
+            'Cập nhật giao hàng',
+            `${target.code} → ${nextStatus || 'cập nhật'}`
+          ),
+        };
+      });
+      notify('Đã cập nhật trạng thái giao hàng của đơn');
+    },
+    [appendLog, notify]
   );
 
   const triggerRealtimeTelegramPush = useCallback(
@@ -992,11 +1235,12 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resolvedServiceType === 'onsite' ? 'quick' : payload.repairMode || 'workflow';
 
       setState((prev) => {
-        const { customers, customer } = ensureCustomerInState(
+        const { customers: ensuredCustomers, customer } = ensureCustomerInState(
           prev.customers,
           payload.customerId,
           payload.customerName,
-          payload.customerPhone
+          payload.customerPhone,
+          { address: payload.customerAddress }
         );
         const now = new Date().toISOString();
         const ticket: RepairTicket = {
@@ -1030,10 +1274,17 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updatedAt: now,
         };
         createdTicket = ticket;
+        const nextRepairs = [ticket, ...prev.repairs];
+        const nextCustomers = recomputeCustomerTiers(
+          ensuredCustomers,
+          nextRepairs,
+          prev.orders,
+          prev.chatMessages
+        );
         const nextState: ErpState = {
           ...prev,
-          customers,
-          repairs: [ticket, ...prev.repairs],
+          customers: nextCustomers,
+          repairs: nextRepairs,
           logs: appendLog(
             prev,
             resolvedMode === 'quick' ? 'Sửa chữa nhanh' : 'Dịch vụ sửa chữa',
@@ -1181,24 +1432,38 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedTicket = updated;
 
         const actorStaff = prev.staff.find((s) => s.name === activeActor);
-        const nextMessages = target.linkedJobCode
-          ? [
-              ...prev.chatMessages,
-              {
-                id: generateId('msg'),
-                senderName: activeActor,
-                senderRole: actorStaff?.role || 'Kỹ thuật viên',
-                type: 'system' as const,
-                content: `📦 Đã nhận máy ${target.deviceName} (${target.code}) từ khách tận nơi về tiệm và chuyển thẳng sang Quy trình sửa chữa.`,
-                createdAt: now,
-              },
-            ]
-          : prev.chatMessages;
+        const syncedMessages = prev.chatMessages.map((m) => {
+          if (m.type !== 'job' || !m.job) return m;
+          const matchesTicket =
+            (target.linkedJobId && m.job.id === target.linkedJobId) ||
+            (m.job.linkedTicketCode &&
+              m.job.linkedTicketCode.toLowerCase() === target.code.toLowerCase());
+          if (!matchesTicket) return m;
+          return {
+            ...m,
+            job: {
+              ...m.job,
+              receivedToShopAt: m.job.receivedToShopAt || now,
+              linkedTicketCode: target.code,
+            },
+          };
+        });
+
+        const systemMsg: TeamChatMessage = {
+          id: generateId('msg'),
+          senderName: activeActor,
+          senderRole: actorStaff?.role || 'Kỹ thuật viên',
+          type: 'system',
+          content: `📦 Đã nhận máy ${target.deviceName} (${target.code}${
+            target.linkedJobCode ? ` · ${target.linkedJobCode}` : ''
+          }) từ khách tận nơi về tiệm và chuyển thẳng sang Quy trình sửa chữa.`,
+          createdAt: now,
+        };
 
         const nextState: ErpState = {
           ...prev,
           repairs: prev.repairs.map((r) => (r.id === ticketId ? updated : r)),
-          chatMessages: nextMessages,
+          chatMessages: [...syncedMessages, systemMsg],
           logs: appendLog(
             prev,
             'Quy trình sửa chữa',
@@ -1446,18 +1711,27 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
         updatedTicket = updated;
 
+        const nextRepairs = prev.repairs.map((r) => (r.id === ticketId ? updated : r));
+        const updatedCustomers = prev.customers.map((c) =>
+          c.id === target.customerId
+            ? {
+                ...c,
+                totalSpent: c.totalSpent + deltaSpend,
+                totalPaid: c.totalPaid + deltaPaid,
+              }
+            : c
+        );
+        const nextCustomers = recomputeCustomerTiers(
+          updatedCustomers,
+          nextRepairs,
+          prev.orders,
+          prev.chatMessages
+        );
+
         const nextState: ErpState = {
           ...prev,
-          repairs: prev.repairs.map((r) => (r.id === ticketId ? updated : r)),
-          customers: prev.customers.map((c) =>
-            c.id === target.customerId
-              ? {
-                  ...c,
-                  totalSpent: c.totalSpent + deltaSpend,
-                  totalPaid: c.totalPaid + deltaPaid,
-                }
-              : c
-          ),
+          repairs: nextRepairs,
+          customers: nextCustomers,
           logs: appendLog(
             prev,
             'Quy trình sửa chữa',
@@ -2053,6 +2327,14 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { nextState: prev, assignedLabels: [] };
       }
 
+      const todayKey = getLocalTodayKey();
+      const requireCheckIn = prev.settings.requireCheckInForJobs !== false;
+      const checkedInTodaySet = new Set(
+        (prev.attendanceRecords || [])
+          .filter((a) => a.date === todayKey && a.status === 'working')
+          .map((a) => a.staffName)
+      );
+
       let workingStaff = [...prev.staff];
       let workingMessages = [...prev.chatMessages];
       let workingRepairs = [...prev.repairs];
@@ -2063,9 +2345,15 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const nowIso = new Date(nowMs).toISOString();
       const deadlineAt = new Date(nowMs + 60 * 60 * 1000).toISOString();
 
+      const candidatePool = requireCheckIn
+        ? workingStaff.filter((s) => checkedInTodaySet.has(s.name))
+        : workingStaff;
+
       for (const openMsg of openMessages) {
         const candidate = findEligibleAutoAssignStaff(
-          workingStaff,
+          candidatePool.map(
+            (p) => workingStaff.find((w) => w.id === p.id) || p
+          ),
           prev.settings,
           nowMs
         );
@@ -2265,6 +2553,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       customerPhone?: string;
       customerAddress?: string;
       mapUrl?: string;
+      scheduledAt?: string;
       manualCommission?: number;
       linkedTicketCode?: string;
       note?: string;
@@ -2293,29 +2582,42 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let nextCustomers = prev.customers;
         let nextRepairs = prev.repairs;
 
-        // Automatically create a Quick Repair ticket whenever a customer is onsite ("sửa tận nơi")
-        if (loc === 'onsite' && !resolvedLinkedTicketCode) {
+        // Always sync customer information to global customers directory
+        let syncedCustomer: Customer | undefined;
+        const hasCustomerInput = Boolean(
+          payload.customerName?.trim() ||
+            payload.customerPhone?.trim() ||
+            payload.customerAddress?.trim() ||
+            loc === 'onsite'
+        );
+        if (hasCustomerInput) {
           const derivedCustName =
             payload.customerName?.trim() ||
             payload.deviceName.split('—')[1]?.trim() ||
-            `Khách tận nơi (${jobCode})`;
+            `Khách ${loc === 'onsite' ? 'tận nơi' : 'kèo'} (${jobCode})`;
           const derivedCustPhone = payload.customerPhone?.trim() || '0';
           const ensured = ensureCustomerInState(
             prev.customers,
             undefined,
             derivedCustName,
-            derivedCustPhone
+            derivedCustPhone,
+            { address: payload.customerAddress }
           );
           nextCustomers = ensured.customers;
+          syncedCustomer = ensured.customer;
+        }
+
+        // Automatically create a Quick Repair ticket whenever a customer is onsite ("sửa tận nơi")
+        if (loc === 'onsite' && !resolvedLinkedTicketCode && syncedCustomer) {
           const quickTicketCode = generateTicketCode('SC');
           autoCreatedQuickCode = quickTicketCode;
           resolvedLinkedTicketCode = quickTicketCode;
           const quickTicket: RepairTicket = {
             id: generateId('rep'),
             code: quickTicketCode,
-            customerId: ensured.customer.id,
-            customerName: ensured.customer.name,
-            customerPhone: ensured.customer.phone,
+            customerId: syncedCustomer.id,
+            customerName: syncedCustomer.name,
+            customerPhone: syncedCustomer.phone,
             deviceName: payload.deviceName.trim(),
             color: 'Đen',
             issue: payload.issue.trim() || payload.title.trim(),
@@ -2328,6 +2630,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             partsUsed: [],
             qcChecklist: {},
             warrantyMonths: 1,
+            promisedDate: payload.scheduledAt?.trim() || undefined,
             cskhCalled: false,
             notes: payload.note?.trim() || `Tự động tạo từ kèo tận nơi ${jobCode}`,
             serviceType: 'onsite',
@@ -2351,8 +2654,12 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           rewardAmount: Math.max(0, payload.rewardAmount || 0),
           priority: payload.priority,
           locationType: loc,
+          customerId: syncedCustomer?.id,
+          customerName: syncedCustomer?.name || payload.customerName?.trim() || undefined,
+          customerPhone: syncedCustomer?.phone || payload.customerPhone?.trim() || undefined,
           customerAddress: payload.customerAddress?.trim() || undefined,
           mapUrl: safeMapUrl,
+          scheduledAt: payload.scheduledAt?.trim() || undefined,
           fixedCommission: fixedComm,
           manualCommission:
             payload.manualCommission !== undefined && payload.manualCommission >= 0
@@ -2375,11 +2682,19 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           job,
           createdAt: now,
         };
+        const nextMessages = [...prev.chatMessages, msg];
+        nextCustomers = recomputeCustomerTiers(
+          nextCustomers,
+          nextRepairs,
+          prev.orders,
+          nextMessages
+        );
+
         const baseState: ErpState = {
           ...prev,
           customers: nextCustomers,
           repairs: nextRepairs,
-          chatMessages: [...prev.chatMessages, msg],
+          chatMessages: nextMessages,
           logs: appendLog(
             prev,
             'Kênh Chat & Nhận Kèo',
@@ -2418,9 +2733,286 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeActor, appendLog, applyAutoAssignPass, notify, triggerRealtimeTelegramPush]
   );
 
+  const updateChatJobMeta = useCallback(
+    (
+      messageId: string,
+      patch: {
+        scheduledAt?: string;
+        calledCustomerAt?: string;
+        callNote?: string;
+        customerName?: string;
+        customerPhone?: string;
+        customerAddress?: string;
+        mapUrl?: string;
+      }
+    ) => {
+      setState((prev) => {
+        const targetMsg = prev.chatMessages.find((m) => m.id === messageId && m.job);
+        if (!targetMsg || !targetMsg.job) return prev;
+        const job = targetMsg.job;
+        const now = new Date().toISOString();
+
+        let nextCustomers = prev.customers;
+        let nextCustomerId = job.customerId;
+        const nextCustName =
+          patch.customerName !== undefined ? patch.customerName.trim() : job.customerName;
+        const nextCustPhone =
+          patch.customerPhone !== undefined ? patch.customerPhone.trim() : job.customerPhone;
+        const nextAddr =
+          patch.customerAddress !== undefined
+            ? patch.customerAddress.trim()
+            : job.customerAddress;
+
+        if (nextCustName || nextCustPhone) {
+          const ensured = ensureCustomerInState(
+            prev.customers,
+            job.customerId,
+            nextCustName || `Khách kèo ${job.code}`,
+            nextCustPhone || '0',
+            { address: nextAddr }
+          );
+          nextCustomers = ensured.customers;
+          nextCustomerId = ensured.customer.id;
+        }
+
+        const nextMapUrl =
+          patch.mapUrl !== undefined
+            ? sanitizeMapUrl(patch.mapUrl, nextAddr)
+            : job.mapUrl;
+
+        const updatedJob: ServiceJobData = {
+          ...job,
+          customerId: nextCustomerId,
+          customerName: nextCustName || undefined,
+          customerPhone: nextCustPhone || undefined,
+          customerAddress: nextAddr || undefined,
+          mapUrl: nextMapUrl,
+          scheduledAt:
+            patch.scheduledAt !== undefined
+              ? patch.scheduledAt.trim() || undefined
+              : job.scheduledAt,
+          calledCustomerAt:
+            patch.calledCustomerAt !== undefined
+              ? patch.calledCustomerAt
+              : job.calledCustomerAt,
+          callNote:
+            patch.callNote !== undefined
+              ? patch.callNote.trim() || undefined
+              : job.callNote,
+        };
+
+        const nextMessages = prev.chatMessages.map((m) =>
+          m.id === messageId && m.job ? { ...m, job: updatedJob } : m
+        );
+
+        const nextRepairs = job.linkedTicketCode
+          ? prev.repairs.map((r) =>
+              r.code.toLowerCase() === job.linkedTicketCode!.toLowerCase()
+                ? {
+                    ...r,
+                    customerName: updatedJob.customerName || r.customerName,
+                    customerPhone: updatedJob.customerPhone || r.customerPhone,
+                    customerAddress: updatedJob.customerAddress || r.customerAddress,
+                    mapUrl: updatedJob.mapUrl || r.mapUrl,
+                    promisedDate: updatedJob.scheduledAt || r.promisedDate,
+                    cskhCalled: updatedJob.calledCustomerAt ? true : r.cskhCalled,
+                    updatedAt: now,
+                  }
+                : r
+            )
+          : prev.repairs;
+
+        nextCustomers = recomputeCustomerTiers(
+          nextCustomers,
+          nextRepairs,
+          prev.orders,
+          nextMessages
+        );
+
+        return {
+          ...prev,
+          customers: nextCustomers,
+          repairs: nextRepairs,
+          chatMessages: nextMessages,
+          logs: appendLog(
+            prev,
+            'Kênh Chat & Nhận Kèo',
+            patch.calledCustomerAt ? 'Gọi khách & Hẹn giờ' : 'Cập nhật lịch hẹn / khách',
+            `${job.code}${updatedJob.scheduledAt ? ` · Hẹn ${updatedJob.scheduledAt}` : ''}${
+              updatedJob.callNote ? ` · ${updatedJob.callNote}` : ''
+            }`
+          ),
+        };
+      });
+      notify(
+        patch.calledCustomerAt
+          ? 'Đã ghi nhận lịch sử gọi khách & thời gian hẹn'
+          : 'Đã cập nhật lịch hẹn & thông tin khách hàng'
+      );
+    },
+    [appendLog, notify]
+  );
+
+  const receiveOnsiteJobToWorkflow = useCallback(
+    (messageId: string): RepairTicket | null => {
+      let resultTicket: RepairTicket | null = null;
+      let nextSnapshot: ErpState | null = null;
+      let jobCode = '';
+
+      setState((prev) => {
+        const targetMsg = prev.chatMessages.find((m) => m.id === messageId && m.job);
+        if (!targetMsg || !targetMsg.job) return prev;
+        const job = targetMsg.job;
+        jobCode = job.code;
+        const now = new Date().toISOString();
+        const transferNote = `Đã nhận máy từ kèo tận nơi ${job.code} về tiệm — chuyển sửa theo quy trình`;
+
+        const existingTicket = prev.repairs.find(
+          (r) =>
+            (job.linkedTicketCode &&
+              r.code.toLowerCase() === job.linkedTicketCode.toLowerCase()) ||
+            r.linkedJobId === job.id
+        );
+
+        let nextCustomers = prev.customers;
+        let nextRepairs = prev.repairs;
+        let resolvedTicketCode = existingTicket?.code;
+
+        if (existingTicket) {
+          const updated: RepairTicket = {
+            ...existingTicket,
+            repairMode: 'workflow',
+            transferredToWorkflowAt: existingTicket.transferredToWorkflowAt || now,
+            waitingForParts: false,
+            step: Math.max(1, existingTicket.step) as RepairStep,
+            technician:
+              existingTicket.technician === 'Chưa phân công' && job.claimedBy
+                ? job.claimedBy
+                : existingTicket.technician,
+            promisedDate: job.scheduledAt || existingTicket.promisedDate,
+            notes: existingTicket.notes.includes(transferNote)
+              ? existingTicket.notes
+              : existingTicket.notes
+              ? `${existingTicket.notes} | ${transferNote}`
+              : transferNote,
+            updatedAt: now,
+          };
+          resultTicket = updated;
+          resolvedTicketCode = updated.code;
+          nextRepairs = prev.repairs.map((r) =>
+            r.id === existingTicket.id ? updated : r
+          );
+        } else {
+          const ensured = ensureCustomerInState(
+            prev.customers,
+            job.customerId,
+            job.customerName || `Khách kèo ${job.code}`,
+            job.customerPhone || '0',
+            { address: job.customerAddress }
+          );
+          nextCustomers = ensured.customers;
+          resolvedTicketCode = generateTicketCode('SC');
+          const created: RepairTicket = {
+            id: generateId('rep'),
+            code: resolvedTicketCode,
+            customerId: ensured.customer.id,
+            customerName: ensured.customer.name,
+            customerPhone: ensured.customer.phone,
+            deviceName: job.deviceName,
+            color: 'Đen',
+            issue: job.issue || job.title,
+            imeiOrSn: 'Nhận về tiệm',
+            technician: job.claimedBy || activeActor,
+            step: 1,
+            outcome: 'active',
+            quotedPrice: job.rewardAmount || 0,
+            paidAmount: 0,
+            partsUsed: [],
+            qcChecklist: {},
+            warrantyMonths: 1,
+            promisedDate: job.scheduledAt,
+            cskhCalled: Boolean(job.calledCustomerAt),
+            notes: transferNote,
+            serviceType: 'onsite',
+            repairMode: 'workflow',
+            transferredToWorkflowAt: now,
+            customerAddress: job.customerAddress,
+            mapUrl: job.mapUrl,
+            linkedJobId: job.id,
+            linkedJobCode: job.code,
+            createdAt: now,
+            updatedAt: now,
+          };
+          resultTicket = created;
+          nextRepairs = [created, ...prev.repairs];
+        }
+
+        const actorStaff = prev.staff.find((s) => s.name === activeActor);
+        const updatedMessages: TeamChatMessage[] = prev.chatMessages.map((m) =>
+          m.id === messageId && m.job
+            ? {
+                ...m,
+                job: {
+                  ...m.job,
+                  linkedTicketCode: resolvedTicketCode,
+                  receivedToShopAt: m.job.receivedToShopAt || now,
+                },
+              }
+            : m
+        );
+
+        const systemNotice: TeamChatMessage = {
+          id: generateId('msg'),
+          senderName: activeActor,
+          senderRole: actorStaff?.role || 'Kỹ thuật viên',
+          type: 'system',
+          content: `📦 Đã nhận máy ${job.deviceName} (${job.code}) từ khách tận nơi về tiệm và chuyển thẳng sang Quy trình sửa chữa (Mã phiếu: ${resolvedTicketCode}).`,
+          createdAt: now,
+        };
+        const nextMessages = [...updatedMessages, systemNotice];
+        nextCustomers = recomputeCustomerTiers(
+          nextCustomers,
+          nextRepairs,
+          prev.orders,
+          nextMessages
+        );
+
+        const nextState: ErpState = {
+          ...prev,
+          customers: nextCustomers,
+          repairs: nextRepairs,
+          chatMessages: nextMessages,
+          logs: appendLog(
+            prev,
+            'Kênh Chat & Nhận Kèo',
+            'Nhận máy tận nơi về tiệm',
+            `${job.code} → Quy trình sửa chữa (${resolvedTicketCode})`
+          ),
+        };
+        nextSnapshot = nextState;
+        return nextState;
+      });
+
+      if (resultTicket && nextSnapshot) {
+        notify(
+          `Đã nhận máy kèo ${jobCode} về tiệm & chuyển sang Quy trình sửa chữa (${(resultTicket as RepairTicket).code})`
+        );
+        const meta = buildRepairRealtimeDetail(
+          resultTicket,
+          `📦 NHẬN MÁY TẬN NƠI VỀ TIỆM (${jobCode})`,
+          activeActor
+        );
+        triggerRealtimeTelegramPush(nextSnapshot, meta.headline, meta.details);
+      }
+      return resultTicket;
+    },
+    [activeActor, appendLog, notify, triggerRealtimeTelegramPush]
+  );
+
   const claimChatJob = useCallback(
     (messageId: string): boolean => {
       let claimed = false;
+      let blockReason: 'not_checked_in' | 'already_checked_out' | null = null;
       let nextSnapshot: ErpState | null = null;
       let realtimeMeta: { headline: string; details: string[] } | null = null;
       setState((prev) => {
@@ -2434,6 +3026,21 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (job.status !== 'open' && job.status !== 'expired' && !isExpired) {
           return prev;
+        }
+
+        if (prev.settings.requireCheckInForJobs !== false) {
+          const todayKey = getLocalTodayKey();
+          const todayAttendance = (prev.attendanceRecords || []).find(
+            (a) => a.date === todayKey && a.staffName === activeActor
+          );
+          if (!todayAttendance || !todayAttendance.checkInAt) {
+            blockReason = 'not_checked_in';
+            return prev;
+          }
+          if (todayAttendance.status === 'checked_out') {
+            blockReason = 'already_checked_out';
+            return prev;
+          }
         }
 
         claimed = true;
@@ -2532,6 +3139,10 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const meta: { headline: string; details: string[] } = realtimeMeta;
           triggerRealtimeTelegramPush(nextSnapshot, meta.headline, meta.details);
         }
+      } else if (blockReason === 'not_checked_in') {
+        notify('Bạn cần bấm "Chấm công đầu ngày" mới được nhận kèo!', 'error');
+      } else if (blockReason === 'already_checked_out') {
+        notify('Bạn đã chấm công cuối ngày hôm nay. Vui lòng mở lại ca để nhận thêm kèo.', 'error');
       } else {
         notify('Kèo này đã có nhân viên khác nhận hoặc đã hoàn thành', 'error');
       }
@@ -2808,6 +3419,270 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [appendLog, notify]
   );
 
+  // --- Staff Attendance & Working Hours (Chấm công) ---
+  const checkInStaffAttendance = useCallback(
+    (staffNameOverride?: string, note?: string): AttendanceRecord | null => {
+      const targetName = (staffNameOverride || activeActor).trim();
+      if (!targetName) return null;
+      let createdOrUpdated: AttendanceRecord | null = null;
+      let alreadyWorking = false;
+
+      setState((prev) => {
+        const todayKey = getLocalTodayKey();
+        const nowDate = new Date();
+        const nowIso = nowDate.toISOString();
+        const nowMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+        const shiftStart = prev.settings.workShiftStart || '08:00';
+        const shiftEnd = prev.settings.workShiftEnd || '17:30';
+        const shiftStartMin = parseHmToMinutes(shiftStart, 480);
+        const lateMinutes = Math.max(0, nowMin - shiftStartMin);
+        const staffMember = prev.staff.find((s) => s.name === targetName);
+        const existing = (prev.attendanceRecords || []).find(
+          (a) => a.date === todayKey && a.staffName === targetName
+        );
+
+        if (existing && existing.status === 'working' && existing.checkInAt) {
+          alreadyWorking = true;
+          createdOrUpdated = existing;
+          return prev;
+        }
+
+        const nextRecord: AttendanceRecord = existing
+          ? {
+              ...existing,
+              checkOutAt: undefined,
+              status: 'working',
+              workMinutes: 0,
+              overtimeMinutes: 0,
+              note: note !== undefined ? note : existing.note,
+            }
+          : {
+              id: generateId('att'),
+              staffId: staffMember?.id || targetName,
+              staffName: targetName,
+              staffRole: staffMember?.role || 'Kỹ thuật viên',
+              date: todayKey,
+              checkInAt: nowIso,
+              lateMinutes,
+              overtimeMinutes: 0,
+              workMinutes: 0,
+              jobsCompletedCount: 0,
+              shopJobsCount: 0,
+              onsiteJobsCount: 0,
+              commissionTotal: 0,
+              status: 'working',
+              note: note?.trim() || undefined,
+              eodTelegramSent: false,
+            };
+
+        createdOrUpdated = nextRecord;
+        const nextRecords = existing
+          ? (prev.attendanceRecords || []).map((a) =>
+              a.id === existing.id ? nextRecord : a
+            )
+          : [nextRecord, ...(prev.attendanceRecords || [])];
+
+        const nextStaff = prev.staff.map((s) =>
+          s.name === targetName
+            ? {
+                ...s,
+                workStatus:
+                  s.workStatus === 'shop_job' || s.workStatus === 'onsite_job'
+                    ? s.workStatus
+                    : ('idle' as const),
+                idleSince:
+                  s.workStatus === 'shop_job' || s.workStatus === 'onsite_job'
+                    ? s.idleSince
+                    : s.idleSince || nowIso,
+                workStatusUpdatedAt: nowIso,
+              }
+            : s
+        );
+
+        return {
+          ...prev,
+          staff: nextStaff,
+          attendanceRecords: nextRecords,
+          logs: appendLog(
+            prev,
+            'Chấm công & Giờ làm',
+            'Chấm công đầu ngày',
+            `${targetName} vào ca lúc ${nowDate.toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}${lateMinutes > 0 ? ` (trễ ${lateMinutes} phút)` : ' (đúng giờ)'}`
+          ),
+        };
+      });
+
+      if (alreadyWorking) {
+        notify(`${targetName} đã chấm công vào ca hôm nay rồi`, 'info');
+      } else if (createdOrUpdated) {
+        const rec = createdOrUpdated as AttendanceRecord;
+        notify(
+          (rec.lateMinutes || 0) > 0
+            ? `Đã chấm công vào ca cho ${targetName} (đi trễ ${rec.lateMinutes || 0} phút)`
+            : `Đã chấm công đầu ngày cho ${targetName} — sẵn sàng nhận kèo!`
+        );
+      }
+      return createdOrUpdated;
+    },
+    [activeActor, appendLog, notify]
+  );
+
+  const checkOutStaffAttendance = useCallback(
+    async (
+      staffNameOverride?: string,
+      note?: string
+    ): Promise<AttendanceRecord | null> => {
+      const targetName = (staffNameOverride || activeActor).trim();
+      if (!targetName) return null;
+
+      let finalizedRecord: AttendanceRecord | null = null;
+      let nextSnapshot: ErpState | null = null;
+
+      setState((prev) => {
+        const todayKey = getLocalTodayKey();
+        const nowDate = new Date();
+        const nowMs = nowDate.getTime();
+        const nowIso = nowDate.toISOString();
+        const nowMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+        const shiftStart = prev.settings.workShiftStart || '08:00';
+        const shiftEnd = prev.settings.workShiftEnd || '17:30';
+        const shiftStartMin = parseHmToMinutes(shiftStart, 480);
+        const shiftEndMin = parseHmToMinutes(shiftEnd, 17 * 60 + 30);
+
+        const staffMember = prev.staff.find((s) => s.name === targetName);
+        const existing = (prev.attendanceRecords || []).find(
+          (a) => a.date === todayKey && a.staffName === targetName
+        );
+
+        const defaultCheckInIso = `${todayKey}T${shiftStart}:00`;
+        const checkInIso = existing?.checkInAt || defaultCheckInIso;
+        const checkInDate = new Date(checkInIso);
+        const checkInMs = Number.isNaN(checkInDate.getTime())
+          ? nowMs
+          : checkInDate.getTime();
+        const workMinutes = Math.max(0, Math.round((nowMs - checkInMs) / 60000));
+        const overtimeMinutes = Math.max(0, nowMin - shiftEndMin);
+        const lateMinutes =
+          existing?.lateMinutes ??
+          Math.max(
+            0,
+            checkInDate.getHours() * 60 + checkInDate.getMinutes() - shiftStartMin
+          );
+
+        const todayCompletedJobs = prev.chatMessages
+          .filter(
+            (m) =>
+              m.type === 'job' &&
+              m.job?.status === 'completed' &&
+              m.job.claimedBy === targetName &&
+              m.job.completedAt &&
+              getLocalTodayKey(new Date(m.job.completedAt)) === todayKey
+          )
+          .map((m) => m.job!);
+
+        const totalCommission = todayCompletedJobs.reduce(
+          (sum, j) => sum + (j.manualCommission ?? j.fixedCommission ?? 0),
+          0
+        );
+
+        const todayRepairs = prev.repairs.filter(
+          (r) =>
+            r.technician === targetName &&
+            r.outcome === 'completed' &&
+            getLocalTodayKey(new Date(r.updatedAt)) === todayKey
+        ).length;
+
+        const shopJobsCount = todayCompletedJobs.filter(
+          (j) => (j.locationType || 'shop') === 'shop'
+        ).length;
+        const onsiteJobsCount = todayCompletedJobs.filter(
+          (j) => j.locationType === 'onsite'
+        ).length;
+
+        const nextRecord: AttendanceRecord = {
+          id: existing?.id || generateId('att'),
+          staffId: existing?.staffId || staffMember?.id || targetName,
+          staffName: targetName,
+          staffRole: existing?.staffRole || staffMember?.role || 'Kỹ thuật viên',
+          date: todayKey,
+          checkInAt: checkInIso,
+          checkOutAt: nowIso,
+          lateMinutes,
+          overtimeMinutes,
+          workMinutes,
+          jobsCompletedCount: todayCompletedJobs.length,
+          shopJobsCount,
+          onsiteJobsCount,
+          commissionTotal: totalCommission,
+          status: 'checked_out',
+          note: note !== undefined ? note.trim() || undefined : existing?.note,
+          eodTelegramSent: true,
+        };
+        finalizedRecord = nextRecord;
+
+        const nextRecords = existing
+          ? (prev.attendanceRecords || []).map((a) =>
+              a.id === existing.id ? nextRecord : a
+            )
+          : [nextRecord, ...(prev.attendanceRecords || [])];
+
+        const nextState: ErpState = {
+          ...prev,
+          attendanceRecords: nextRecords,
+          logs: appendLog(
+            prev,
+            'Chấm công & Giờ làm',
+            'Chấm công cuối ngày',
+            `${targetName}: làm ${(workMinutes / 60).toFixed(1)}h · ${todayCompletedJobs.length} kèo · HH ${totalCommission.toLocaleString('vi-VN')}đ`
+          ),
+        };
+        nextSnapshot = nextState;
+        return nextState;
+      });
+
+      if (finalizedRecord && nextSnapshot) {
+        const rec = finalizedRecord as AttendanceRecord;
+        const reportText = buildAttendanceEodTelegramReport(nextSnapshot, rec);
+        const sent = await sendTelegramReport({
+          type: 'daily',
+          title: `Tổng kết chấm công cuối ngày — ${rec.staffName}`,
+          text: reportText,
+          silent: true,
+        });
+        notify(
+          sent
+            ? `Đã chốt công cuối ngày (${((rec.workMinutes || 0) / 60).toFixed(1)} giờ) & gửi báo cáo về Telegram Sếp!`
+            : `Đã chốt công cuối ngày cho ${rec.staffName} (${((rec.workMinutes || 0) / 60).toFixed(1)} giờ)`
+        );
+      }
+
+      return finalizedRecord;
+    },
+    [activeActor, appendLog, notify, sendTelegramReport]
+  );
+
+  const updateAttendanceRecord = useCallback(
+    (id: string, patch: Partial<AttendanceRecord>) => {
+      setState((prev) => ({
+        ...prev,
+        attendanceRecords: (prev.attendanceRecords || []).map((a) =>
+          a.id === id ? { ...a, ...patch } : a
+        ),
+        logs: appendLog(
+          prev,
+          'Chấm công & Giờ làm',
+          'Điều chỉnh bảng công',
+          `Cập nhật bản ghi chấm công ${id}`
+        ),
+      }));
+      notify('Đã cập nhật dữ liệu chấm công');
+    },
+    [appendLog, notify]
+  );
+
   const updateSettings = useCallback(
     (patch: Partial<StoreSettings>) => {
       setState((prev) => ({
@@ -3002,6 +3877,9 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!Array.isArray(parsed.chatMessages)) {
           parsed.chatMessages = [];
         }
+        if (!Array.isArray(parsed.attendanceRecords)) {
+          parsed.attendanceRecords = [];
+        }
         setState(parsed);
         notify('Đã khôi phục dữ liệu từ bản sao lưu');
         return true;
@@ -3040,6 +3918,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reserveDevice,
         sellDevice,
         checkoutPos,
+        updateOrderDelivery,
         createRepairTicket,
         updateRepairTicket,
         setRepairWaitingParts,
@@ -3066,11 +3945,16 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         autoAssignOpenJobs,
         sendChatMessage,
         postServiceJobToChat,
+        updateChatJobMeta,
+        receiveOnsiteJobToWorkflow,
         claimChatJob,
         completeChatJob,
         releaseOrReopenChatJob,
         extendChatJobDeadline,
         updateJobCommission,
+        checkInStaffAttendance,
+        checkOutStaffAttendance,
+        updateAttendanceRecord,
         sendTelegramReport,
         updateSettings,
         saveBackupToServer,

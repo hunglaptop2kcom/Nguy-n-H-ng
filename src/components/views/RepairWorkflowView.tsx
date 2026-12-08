@@ -40,7 +40,8 @@ import { formatDate, formatDateTime, formatShortTrieu, formatVnd } from '../../u
 import { isSafeHttpUrl, sanitizeMapUrl } from '../../utils/urlSafety';
 import { Modal } from '../common/Modal';
 import { PartIconBadge, PartIconPicker } from '../common/PartIcon';
-import { TicketQrImage, TicketQrModal } from '../common/TicketQrModal';
+import { TicketQrModal } from '../common/TicketQrModal';
+import { VoucherKind, VoucherPrintModal } from '../common/VoucherPrintModal';
 
 interface RepairWorkflowViewProps {
   mode?: 'workflow' | 'quick' | 'storage';
@@ -97,6 +98,7 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
   const [lookupQuery, setLookupQuery] = useState('');
   const [historyPhone, setHistoryPhone] = useState<string | null>(null);
   const [printTicket, setPrintTicket] = useState<RepairTicket | null>(null);
+  const [printVoucherKind, setPrintVoucherKind] = useState<VoucherKind>('repair-intake');
   const [qrTicket, setQrTicket] = useState<RepairTicket | null>(null);
 
   // Create ticket form
@@ -1057,11 +1059,25 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          title="In biên nhận"
-                          onClick={() => setPrintTicket(r)}
+                          title="In / Xuất Excel Phiếu nhận"
+                          onClick={() => {
+                            setPrintVoucherKind('repair-intake');
+                            setPrintTicket(r);
+                          }}
                           className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5 text-slate-400 hover:text-sky-400"
                         >
                           <Printer className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="In / Xuất Excel Phiếu bảo hành"
+                          onClick={() => {
+                            setPrintVoucherKind('warranty');
+                            setPrintTicket(r);
+                          }}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-1.5 text-emerald-400 hover:bg-emerald-500/20"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </td>
@@ -1936,11 +1952,25 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPrintTicket(selectedTicket)}
+                    onClick={() => {
+                      setPrintVoucherKind('repair-intake');
+                      setPrintTicket(selectedTicket);
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 px-3 py-2 font-medium"
                   >
                     <Printer className="h-3.5 w-3.5" />
-                    <span>In phiếu sửa / BH</span>
+                    <span>Phiếu nhận (In / Excel)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrintVoucherKind('warranty');
+                      setPrintTicket(selectedTicket);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Phiếu BH (In / Excel)</span>
                   </button>
                 </div>
               </div>
@@ -2136,76 +2166,13 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
         )}
       </Modal>
 
-      {/* Print Repair Receipt Modal */}
-      <Modal
+      {/* Print & Excel Export Voucher Modal */}
+      <VoucherPrintModal
         open={!!printTicket}
         onClose={() => setPrintTicket(null)}
-        title="Phiếu biên nhận & Bảo hành sửa chữa"
-        maxWidth="md"
-      >
-        {printTicket && (
-          <div className="space-y-4 text-xs">
-            <div className="rounded-xl border border-slate-300 bg-white p-5 text-slate-900 space-y-2.5">
-              <div className="text-center border-b border-slate-200 pb-2">
-                <div className="font-bold text-base">{state.settings.storeName} — SỬA CHỮA</div>
-                <div className="text-[11px] text-slate-500">
-                  {state.settings.address} · Hotline: {state.settings.phone}
-                </div>
-                <div className="font-mono font-bold text-sm mt-1">
-                  MÃ PHIẾU: {printTicket.code}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <div>Khách hàng: <strong>{printTicket.customerName}</strong></div>
-                <div>SĐT: <strong className="font-mono">{printTicket.customerPhone}</strong></div>
-                <div>Thiết bị: <strong>{printTicket.deviceName}</strong></div>
-                <div>Serial/IMEI: <strong className="font-mono">{printTicket.imeiOrSn}</strong></div>
-              </div>
-              <div className="border-t border-slate-200 pt-2">
-                <div><strong>Lỗi tiếp nhận:</strong> {printTicket.issue}</div>
-                {printTicket.notes && (
-                  <div className="mt-1 text-slate-600"><strong>Ghi chú:</strong> {printTicket.notes}</div>
-                )}
-              </div>
-              <div className="border-t border-slate-200 pt-2 flex justify-between font-mono">
-                <span>Báo giá: <strong>{formatVnd(printTicket.quotedPrice)}</strong></span>
-                <span>
-                  Bảo hành:{' '}
-                  <strong>
-                    {printTicket.warrantyUntil
-                      ? `Đến ${formatDate(printTicket.warrantyUntil)}`
-                      : `${printTicket.warrantyMonths} tháng`}
-                  </strong>
-                </span>
-              </div>
-              <div className="border-t border-slate-200 pt-3 flex items-center justify-between gap-3">
-                <div className="text-[11px] text-slate-600 space-y-0.5">
-                  <div className="font-bold text-slate-900">Quét mã QR kiểm tra máy</div>
-                  <div>Xem tình trạng sửa chữa, linh kiện thay thế và thời hạn bảo hành trực tuyến.</div>
-                </div>
-                <TicketQrImage ticket={printTicket} size={84} className="shrink-0" />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => setPrintTicket(null)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium"
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>In phiếu</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        voucherKind={printVoucherKind}
+        ticket={printTicket}
+      />
 
       <TicketQrModal
         ticket={qrTicket}

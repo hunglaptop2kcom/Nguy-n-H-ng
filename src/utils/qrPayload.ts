@@ -1,4 +1,12 @@
-import { RepairTicket, StoreSettings } from '../types/erp';
+import {
+  DeviceItem,
+  DeliveryStatus,
+  PartItem,
+  RepairTicket,
+  SalesOrder,
+  StoreSettings,
+} from '../types/erp';
+import { addMonthsIso } from './format';
 
 export interface QrTicketSnapshot {
   code: string;
@@ -30,6 +38,51 @@ export interface QrTicketSnapshot {
   store: string;
   hotline: string;
   addr: string;
+}
+
+export interface QrOrderDeliverySnapshot {
+  kind: 'order';
+  code: string;
+  orderType: SalesOrder['orderType'];
+  cust: string;
+  phone: string;
+  items: { name: string; sku: string; qty: number; price: number }[];
+  total: number;
+  paid: number;
+  wMonths: number;
+  wUntil?: string;
+  dType: 'pickup' | 'delivery';
+  dStatus?: DeliveryStatus;
+  dAddr?: string;
+  dMap?: string;
+  dStaff?: string;
+  dNote?: string;
+  dAt?: string;
+  created: string;
+  store: string;
+  hotline: string;
+  addr: string;
+}
+
+export interface QrInventorySnapshot {
+  kind: 'device' | 'part';
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  specs: string;
+  qty: number;
+  unit: string;
+  location: string;
+  statusLabel: string;
+  costPrice: number;
+  retailPrice: number;
+  wholesalePrice?: number;
+  technicianPrice?: number;
+  wMonths?: number;
+  updatedAt: string;
+  store: string;
+  hotline: string;
 }
 
 export function ticketToSnapshot(
@@ -74,6 +127,115 @@ export function ticketToSnapshot(
   };
 }
 
+export function orderToQrSnapshot(
+  order: SalesOrder,
+  settings: StoreSettings
+): QrOrderDeliverySnapshot {
+  const wMonths = order.warrantyMonths ?? (order.orderType === 'device' ? 6 : 3);
+  const wUntil = wMonths > 0 ? addMonthsIso(order.createdAt, wMonths) : undefined;
+  return {
+    kind: 'order',
+    code: order.code,
+    orderType: order.orderType,
+    cust: order.customerName,
+    phone: order.customerPhone,
+    items: order.items.map((i) => ({
+      name: i.name,
+      sku: i.skuOrImei,
+      qty: i.qty,
+      price: i.unitPrice,
+    })),
+    total: order.total,
+    paid: order.paidAmount,
+    wMonths,
+    wUntil,
+    dType: order.deliveryType || 'pickup',
+    dStatus: order.deliveryStatus,
+    dAddr: order.deliveryAddress,
+    dMap: order.deliveryMapUrl,
+    dStaff: order.deliveryStaffName,
+    dNote: order.deliveryNote,
+    dAt: order.deliveredAt,
+    created: order.createdAt,
+    store: settings.storeName,
+    hotline: settings.phone,
+    addr: settings.address,
+  };
+}
+
+export function deviceToInventorySnapshot(
+  device: DeviceItem,
+  settings: StoreSettings
+): QrInventorySnapshot {
+  const kindLabel =
+    device.kind === 'laptop'
+      ? 'Laptop'
+      : device.kind === 'pc'
+      ? 'PC / Máy bộ'
+      : device.kind === 'printer'
+      ? 'Máy in'
+      : 'Camera';
+  const statusLabel =
+    device.status === 'available'
+      ? 'Sẵn sàng bán'
+      : device.status === 'reserved'
+      ? 'Đã nhận cọc giữ máy'
+      : device.status === 'sold'
+      ? 'Đã xuất bán'
+      : 'Máy lỗi / Thanh lý';
+  return {
+    kind: 'device',
+    id: device.id,
+    code: device.imeiOrSerial,
+    name: `${device.brand} ${device.model}`,
+    category: `${kindLabel} · ${device.condition}`,
+    specs: device.specs,
+    qty: device.status === 'sold' ? 0 : 1,
+    unit: 'Chiếc',
+    location: device.branch || settings.defaultBranch,
+    statusLabel,
+    costPrice: device.costPrice,
+    retailPrice: device.retailPrice,
+    wMonths: device.warrantyMonths,
+    updatedAt: device.importedAt,
+    store: settings.storeName,
+    hotline: settings.phone,
+  };
+}
+
+export function partToInventorySnapshot(
+  part: PartItem,
+  settings: StoreSettings
+): QrInventorySnapshot {
+  const statusLabel =
+    part.qty === 0
+      ? 'Hết hàng'
+      : part.qty <= part.minQty
+      ? 'Sắp hết hàng'
+      : 'Còn hàng sẵn';
+  return {
+    kind: 'part',
+    id: part.id,
+    code: part.sku,
+    name: part.name,
+    category: `${part.category} · ${part.origin}`,
+    specs: `Dùng cho: ${part.compatibleFolders.join(', ')}${
+      part.barcode ? ` · Barcode: ${part.barcode}` : ''
+    }`,
+    qty: part.qty,
+    unit: part.unit,
+    location: part.location,
+    statusLabel,
+    costPrice: part.costPrice,
+    retailPrice: part.retailPrice,
+    wholesalePrice: part.wholesalePrice,
+    technicianPrice: part.technicianPrice,
+    updatedAt: part.updatedAt,
+    store: settings.storeName,
+    hotline: settings.phone,
+  };
+}
+
 function encodeBase64UrlUtf8(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let binary = '';
@@ -84,7 +246,9 @@ function encodeBase64UrlUtf8(text: string): string {
 }
 
 function decodeBase64UrlUtf8(encoded: string): string {
-  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((encoded.length + 3) % 4);
+  const padded =
+    encoded.replace(/-/g, '+').replace(/_/g, '/') +
+    '==='.slice((encoded.length + 3) % 4);
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -111,6 +275,68 @@ export function decodeQrSnapshot(encoded: string | null): QrTicketSnapshot | nul
     }
   } catch {
     // fallback if malformed
+  }
+  return null;
+}
+
+export function buildOrderDeliveryQrUrl(
+  order: SalesOrder,
+  settings: StoreSettings
+): string {
+  const snapshot = orderToQrSnapshot(order, settings);
+  const encoded = encodeBase64UrlUtf8(JSON.stringify(snapshot));
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://2kcom.app';
+  return `${origin}/?tra-cuu-don=${encodeURIComponent(order.code)}&d=${encoded}`;
+}
+
+export function decodeOrderQrSnapshot(
+  encoded: string | null
+): QrOrderDeliverySnapshot | null {
+  if (!encoded) return null;
+  try {
+    const json = decodeBase64UrlUtf8(encoded);
+    const parsed = JSON.parse(json) as QrOrderDeliverySnapshot;
+    if (parsed && parsed.kind === 'order' && typeof parsed.code === 'string') {
+      return parsed;
+    }
+  } catch {
+    // ignore malformed
+  }
+  return null;
+}
+
+export function buildInventoryQrUrl(
+  item: DeviceItem | PartItem,
+  itemType: 'device' | 'part',
+  settings: StoreSettings
+): string {
+  const snapshot =
+    itemType === 'device'
+      ? deviceToInventorySnapshot(item as DeviceItem, settings)
+      : partToInventorySnapshot(item as PartItem, settings);
+  const encoded = encodeBase64UrlUtf8(JSON.stringify(snapshot));
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://2kcom.app';
+  return `${origin}/?tra-cuu-kho=${encodeURIComponent(snapshot.code)}&t=${itemType}&d=${encoded}`;
+}
+
+export function decodeInventoryQrSnapshot(
+  encoded: string | null
+): QrInventorySnapshot | null {
+  if (!encoded) return null;
+  try {
+    const json = decodeBase64UrlUtf8(encoded);
+    const parsed = JSON.parse(json) as QrInventorySnapshot;
+    if (
+      parsed &&
+      (parsed.kind === 'device' || parsed.kind === 'part') &&
+      typeof parsed.code === 'string'
+    ) {
+      return parsed;
+    }
+  } catch {
+    // ignore malformed
   }
   return null;
 }

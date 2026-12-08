@@ -14,10 +14,15 @@ import {
   Plus,
   ArrowRight,
   PackagePlus,
+  Zap,
+  Clock,
+  MessageSquare,
+  UserCheck,
 } from 'lucide-react';
 import { NavTab, PartItem } from '../../types/erp';
-import { useErpStore } from '../../store/useErpStore';
-import { formatShortTrieu, formatVnd } from '../../utils/format';
+import { getLocalTodayKey, useErpStore } from '../../store/useErpStore';
+import { formatDateTime, formatShortTrieu, formatVnd } from '../../utils/format';
+import { formatJobLocationLabel } from '../../utils/telegramReports';
 import { Modal } from '../common/Modal';
 import { PartIconBadge } from '../common/PartIcon';
 
@@ -84,6 +89,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const totalPartsQty = state.parts.reduce((s, p) => s + p.qty, 0);
   const totalPartsValue = state.parts.reduce((s, p) => s + p.qty * p.costPrice, 0);
   const lowStockParts = state.parts.filter((p) => p.qty <= p.minQty);
+
+  // Chat jobs & attendance status
+  const jobMessages = state.chatMessages.filter((m) => m.type === 'job' && m.job);
+  const openJobs = jobMessages.filter((m) => m.job?.status === 'open');
+  const claimedJobs = jobMessages.filter((m) => m.job?.status === 'claimed');
+  const onsiteActiveJobs = jobMessages.filter(
+    (m) => m.job?.status !== 'completed' && m.job?.locationType === 'onsite'
+  );
+  const nowMs = Date.now();
+  const overdueClaimedJobs = claimedJobs.filter(
+    (m) => m.job?.deadlineAt && new Date(m.job.deadlineAt).getTime() <= nowMs
+  );
+  const completedJobs = jobMessages.filter((m) => m.job?.status === 'completed');
+  const todayKey = getLocalTodayKey();
+  const workingStaffToday = (state.attendanceRecords || []).filter(
+    (a) => a.date === todayKey && a.status === 'working'
+  );
 
   const openRestock = (part: PartItem) => {
     setRestockTarget(part);
@@ -226,6 +248,141 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </button>
       </div>
+
+      {/* Live Service Jobs & Attendance Status */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+              <Zap className="h-4 w-4 text-amber-400" />
+              <span>Trạng thái Kèo Dịch Vụ &amp; Nhân sự trực ca</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Theo dõi kèo chờ nhận, kèo 1 tiếng đang xử lý, kèo ngoài tận nơi và nhân sự đã chấm công hôm nay
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('staff')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Chấm công ({workingStaffToday.length} đang làm)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('team-chat')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>Mở Kênh Chat &amp; Kèo</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigate('team-chat')}
+            className="text-left rounded-xl border border-amber-500/40 bg-amber-500/5 p-3.5 hover:border-amber-400"
+          >
+            <div className="text-[11px] font-medium text-amber-400">Kèo chờ nhận</div>
+            <div className="mt-1.5 text-2xl font-bold tabular-nums">{openJobs.length}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Đang phát trên chat</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('team-chat')}
+            className="text-left rounded-xl border border-sky-500/40 bg-sky-500/5 p-3.5 hover:border-sky-400"
+          >
+            <div className="text-[11px] font-medium text-sky-400">Đang chạy 1h</div>
+            <div className="mt-1.5 text-2xl font-bold tabular-nums">{claimedJobs.length}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Nhân viên đang xử lý</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('quick-repair')}
+            className="text-left rounded-xl border border-indigo-500/40 bg-indigo-500/5 p-3.5 hover:border-indigo-400"
+          >
+            <div className="text-[11px] font-medium text-indigo-400">Kèo ngoài tận nơi</div>
+            <div className="mt-1.5 text-2xl font-bold tabular-nums">{onsiteActiveJobs.length}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Đồng bộ Sửa nhanh</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('team-chat')}
+            className="text-left rounded-xl border border-rose-500/40 bg-rose-500/5 p-3.5 hover:border-rose-400"
+          >
+            <div className="text-[11px] font-medium text-rose-400">Quá hạn 1 tiếng</div>
+            <div className="mt-1.5 text-2xl font-bold tabular-nums">{overdueClaimedJobs.length}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Cần thu hồi / gia hạn</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('staff')}
+            className="text-left rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-3.5 hover:border-emerald-400"
+          >
+            <div className="text-[11px] font-medium text-emerald-400">Kèo hoàn thành</div>
+            <div className="mt-1.5 text-2xl font-bold tabular-nums">{completedJobs.length}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Đã chốt xong</div>
+          </button>
+        </div>
+
+        {(claimedJobs.length > 0 || openJobs.length > 0) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {[...claimedJobs, ...openJobs].slice(0, 6).map((m) => {
+              const job = m.job!;
+              const remMs = job.deadlineAt ? new Date(job.deadlineAt).getTime() - nowMs : 0;
+              const overdue = job.status === 'claimed' && remMs <= 0;
+              return (
+                <button
+                  key={`ov-job-${m.id}`}
+                  type="button"
+                  onClick={() => onNavigate('team-chat')}
+                  className={`text-left rounded-lg border p-3 text-xs space-y-1 transition-colors ${
+                    job.status === 'open'
+                      ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-400'
+                      : overdue
+                      ? 'border-rose-500/45 bg-rose-500/10 hover:border-rose-400'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#152033] hover:border-sky-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-amber-400">{job.code}</span>
+                    <span className="text-[10px] font-semibold">
+                      {job.status === 'open' ? (
+                        <span className="text-amber-300">Chờ nhận</span>
+                      ) : overdue ? (
+                        <span className="text-rose-400">Quá hạn 1h</span>
+                      ) : (
+                        <span className="text-sky-400 inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" />
+                          {Math.max(1, Math.ceil(remMs / 60000))}p
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-slate-900 dark:text-white truncate">
+                    {job.title}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span className="truncate">
+                      {job.claimedBy ? `NV: ${job.claimedBy}` : formatJobLocationLabel(job.locationType)}
+                    </span>
+                    {job.receivedToShopAt && (
+                      <span className="text-emerald-400 font-semibold shrink-0">Đã nhận về tiệm</span>
+                    )}
+                    {!job.receivedToShopAt && job.scheduledAt && (
+                      <span className="text-indigo-300 shrink-0">Hẹn {formatDateTime(job.scheduledAt)}</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Repair Status & Devices at Shop */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-5 space-y-4">

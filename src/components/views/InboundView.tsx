@@ -188,7 +188,7 @@ export const InboundView: React.FC = () => {
               }`}
             >
               <Laptop className="h-3.5 w-3.5 shrink-0" />
-              <span>Nhập Laptop / PC</span>
+              <span>Nhập Thiết bị</span>
             </button>
             <button
               type="button"
@@ -284,6 +284,8 @@ export const InboundView: React.FC = () => {
                   >
                     <option value="laptop">Laptop</option>
                     <option value="pc">Máy tính PC / iMac</option>
+                    <option value="printer">Máy in</option>
+                    <option value="camera">Camera an ninh</option>
                   </select>
                 </div>
                 <div>
@@ -340,7 +342,17 @@ export const InboundView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() =>
-                        setImei(generateQuickSerial(kind === 'laptop' ? 'LP' : 'PC'))
+                        setImei(
+                          generateQuickSerial(
+                            kind === 'laptop'
+                              ? 'LP'
+                              : kind === 'pc'
+                              ? 'PC'
+                              : kind === 'printer'
+                              ? 'PR'
+                              : 'CAM'
+                          )
+                        )
                       }
                       className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 text-[11px] font-medium hover:border-amber-500 whitespace-nowrap"
                     >

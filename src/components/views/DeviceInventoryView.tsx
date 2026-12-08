@@ -18,25 +18,118 @@ import {
   Bookmark,
   Trash2,
   BookOpen,
+  QrCode,
+  Truck,
+  FileSpreadsheet,
+  ShieldCheck,
 } from 'lucide-react';
 import { DeviceItem, DeviceKind, DeviceStatus, SalesOrder } from '../../types/erp';
 import { useErpStore } from '../../store/useErpStore';
 import { daysSince, downloadCsv, formatDate, formatVnd } from '../../utils/format';
 import { getEffectiveHardwarePresets, HardwareQuickPreset } from '../../data/hardwarePresets';
+import { QrInventorySnapshot, QrOrderDeliverySnapshot } from '../../utils/qrPayload';
 import { Modal } from '../common/Modal';
 import { QuickSpecPicker } from '../common/QuickSpecPicker';
+import { InventoryQrModal } from '../common/InventoryQrModal';
+import { OrderDeliveryQrModal } from '../common/OrderDeliveryQrModal';
+import { VoucherKind, VoucherPrintModal } from '../common/VoucherPrintModal';
 
 interface DeviceInventoryViewProps {
   kind: DeviceKind;
   presetFilter?: 'all' | 'warranty' | 'defective';
+  onPreviewInventoryQr?: (snapshot: QrInventorySnapshot) => void;
+  onPreviewOrderQr?: (snapshot: QrOrderDeliverySnapshot) => void;
 }
+
+const KIND_DISPLAY: Record<
+  DeviceKind,
+  {
+    title: string;
+    subtitle: string;
+    addBtn: string;
+    addModalTitle: string;
+    catalogTitle: string;
+    defaultBrand: string;
+    snPrefix: string;
+    defaultCost: number;
+    defaultRetail: number;
+    defaultWarranty: number;
+    spec1Label: string;
+    spec2Label: string;
+    spec3Label: string;
+  }
+> = {
+  laptop: {
+    title: 'Kho Laptop',
+    subtitle: 'Quản lý Laptop văn phòng, Gaming, Ultrabook & MacBook theo IMEI / Serial',
+    addBtn: 'Nhập Laptop mới',
+    addModalTitle: 'Nhập Laptop mới vào kho',
+    catalogTitle: 'Catalog Cấu hình Laptop',
+    defaultBrand: 'HP',
+    snPrefix: 'LP',
+    defaultCost: 7000000,
+    defaultRetail: 9500000,
+    defaultWarranty: 6,
+    spec1Label: 'CPU:',
+    spec2Label: 'RAM / Ổ cứng:',
+    spec3Label: 'Màn hình / GPU:',
+  },
+  pc: {
+    title: 'Kho Máy tính PC',
+    subtitle: 'Quản lý máy tính để bàn, PC đồng bộ, máy trạm, iMac & All-in-One',
+    addBtn: 'Nhập Máy tính PC',
+    addModalTitle: 'Nhập Máy tính PC mới vào kho',
+    catalogTitle: 'Catalog Cấu hình Máy tính PC',
+    defaultBrand: '2KCom Build',
+    snPrefix: 'PC',
+    defaultCost: 6500000,
+    defaultRetail: 8900000,
+    defaultWarranty: 12,
+    spec1Label: 'CPU:',
+    spec2Label: 'RAM / Ổ cứng:',
+    spec3Label: 'Đồ hoạ / Nguồn:',
+  },
+  printer: {
+    title: 'Kho Máy in',
+    subtitle: 'Quản lý máy in Laser trắng đen, đảo mặt, WiFi, máy in phun màu & máy in bill theo Serial',
+    addBtn: 'Nhập Máy in mới',
+    addModalTitle: 'Nhập Máy in mới vào kho',
+    catalogTitle: 'Catalog Cấu hình Máy in',
+    defaultBrand: 'CANON',
+    snPrefix: 'PR',
+    defaultCost: 2400000,
+    defaultRetail: 3250000,
+    defaultWarranty: 12,
+    spec1Label: 'Công nghệ:',
+    spec2Label: 'Kết nối / Mực:',
+    spec3Label: 'Tốc độ:',
+  },
+  camera: {
+    title: 'Kho Camera an ninh',
+    subtitle: 'Quản lý Camera WiFi 360°, Camera IP PoE ngoài trời, đầu ghi NVR & thẻ nhớ',
+    addBtn: 'Nhập Camera mới',
+    addModalTitle: 'Nhập Camera an ninh vào kho',
+    catalogTitle: 'Catalog Cấu hình Camera',
+    defaultBrand: 'EZVIZ',
+    snPrefix: 'CAM',
+    defaultCost: 500000,
+    defaultRetail: 850000,
+    defaultWarranty: 24,
+    spec1Label: 'Độ nét:',
+    spec2Label: 'Kết nối / Lưu trữ:',
+    spec3Label: 'Tính năng:',
+  },
+};
 
 export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
   kind,
   presetFilter = 'all',
+  onPreviewInventoryQr,
+  onPreviewOrderQr,
 }) => {
   const { state, addDevice, updateDevice, deleteDevice, reserveDevice, sellDevice, notify } =
     useErpStore();
+  const kindInfo = KIND_DISPLAY[kind];
 
   const [viewMode, setViewMode] = useState<'dashboard' | 'imei' | 'catalog'>(
     presetFilter === 'all' ? 'dashboard' : 'imei'
@@ -58,28 +151,43 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
   const [sellTarget, setSellTarget] = useState<DeviceItem | null>(null);
   const [reserveTarget, setReserveTarget] = useState<DeviceItem | null>(null);
   const [labelPreview, setLabelPreview] = useState<DeviceItem | null>(null);
+  const [qrDevice, setQrDevice] = useState<DeviceItem | null>(null);
+  const [lastSoldOrder, setLastSoldOrder] = useState<SalesOrder | null>(null);
+  const [voucherModal, setVoucherModal] = useState<{
+    kind: VoucherKind;
+    order: SalesOrder;
+  } | null>(null);
+  const [orderQrTarget, setOrderQrTarget] = useState<SalesOrder | null>(null);
 
   // Add device form
-  const [fBrand, setFBrand] = useState(kind === 'laptop' ? 'HP' : 'DELL');
+  const [fBrand, setFBrand] = useState(kindInfo.defaultBrand);
   const [fModel, setFModel] = useState('');
   const [fSpecs, setFSpecs] = useState('');
-  const [fColor, setFColor] = useState('Bạc');
+  const [fColor, setFColor] = useState(kind === 'printer' || kind === 'camera' ? 'Trắng' : 'Bạc');
   const [fImei, setFImei] = useState('');
-  const [fCondition, setFCondition] = useState<DeviceItem['condition']>('Like New 99%');
+  const [fCondition, setFCondition] = useState<DeviceItem['condition']>(
+    kind === 'printer' || kind === 'camera' ? 'Mới 100%' : 'Like New 99%'
+  );
   const [fBranch, setFBranch] = useState(state.settings.defaultBranch);
-  const [fCost, setFCost] = useState(7000000);
-  const [fRetail, setFRetail] = useState(9500000);
+  const [fCost, setFCost] = useState(kindInfo.defaultCost);
+  const [fRetail, setFRetail] = useState(kindInfo.defaultRetail);
   const [fSupplier, setFSupplier] = useState('Kho Sỉ Thành Phát');
-  const [fWarranty, setFWarranty] = useState(6);
+  const [fWarranty, setFWarranty] = useState(kindInfo.defaultWarranty);
   const [fStatus, setFStatus] = useState<DeviceStatus>('available');
 
   // Sell form
+  const [sCustomerId, setSCustomerId] = useState('');
   const [sCustomerName, setSCustomerName] = useState('');
   const [sCustomerPhone, setSCustomerPhone] = useState('');
   const [sPrice, setSPrice] = useState(0);
   const [sPaid, setSPaid] = useState(0);
   const [sMethod, setSMethod] = useState<SalesOrder['paymentMethod']>('Chuyển khoản');
   const [sWarranty, setSWarranty] = useState(6);
+  const [sDeliveryType, setSDeliveryType] = useState<'pickup' | 'delivery'>('pickup');
+  const [sDeliveryAddr, setSDeliveryAddr] = useState('');
+  const [sDeliveryMap, setSDeliveryMap] = useState('');
+  const [sDeliveryStaff, setSDeliveryStaff] = useState('');
+  const [sDeliveryNote, setSDeliveryNote] = useState('');
 
   // Reserve form
   const [rName, setRName] = useState('');
@@ -207,26 +315,42 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
 
   const openSellModal = (dev: DeviceItem) => {
     setSellTarget(dev);
+    setSCustomerId('');
     setSCustomerName(dev.reservedCustomerName || '');
     setSCustomerPhone('');
     setSPrice(dev.retailPrice);
     setSPaid(dev.retailPrice);
     setSWarranty(dev.warrantyMonths || 6);
+    setSDeliveryType('pickup');
+    setSDeliveryAddr('');
+    setSDeliveryMap('');
+    setSDeliveryStaff('');
+    setSDeliveryNote('');
   };
 
   const handleConfirmSell = (e: React.FormEvent) => {
     e.preventDefault();
     if (!sellTarget || !sCustomerName.trim()) return;
-    sellDevice({
+    const order = sellDevice({
       deviceId: sellTarget.id,
+      customerId: sCustomerId || undefined,
       customerName: sCustomerName.trim(),
       customerPhone: sCustomerPhone.trim() || '0',
       finalPrice: sPrice,
       paidAmount: sPaid,
       paymentMethod: sMethod,
       warrantyMonths: sWarranty,
+      deliveryType: sDeliveryType,
+      deliveryStatus: sDeliveryType === 'delivery' ? 'preparing' : undefined,
+      deliveryAddress: sDeliveryType === 'delivery' ? sDeliveryAddr.trim() || undefined : undefined,
+      deliveryMapUrl: sDeliveryType === 'delivery' ? sDeliveryMap.trim() || undefined : undefined,
+      deliveryStaffName: sDeliveryType === 'delivery' ? sDeliveryStaff.trim() || undefined : undefined,
+      deliveryNote: sDeliveryType === 'delivery' ? sDeliveryNote.trim() || undefined : undefined,
     });
     setSellTarget(null);
+    if (order) {
+      setLastSoldOrder(order);
+    }
   };
 
   const handleExport = () => {
@@ -253,18 +377,14 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
       ? 'Máy trả bảo hành'
       : presetFilter === 'defective'
       ? 'Máy lỗi & Thanh lý'
-      : kind === 'laptop'
-      ? 'Kho Laptop'
-      : 'Kho Máy tính PC';
+      : kindInfo.title;
 
   const subtitle =
     presetFilter === 'warranty'
       ? 'Theo dõi các thiết bị đang tiếp nhận hoặc xử lý bảo hành'
       : presetFilter === 'defective'
       ? 'Quản lý máy lỗi phần cứng, kiểm định thu hồi linh kiện & thanh lý'
-      : kind === 'laptop'
-      ? 'Quản lý Laptop văn phòng, Gaming, Ultrabook & MacBook theo IMEI / Serial'
-      : 'Quản lý máy tính để bàn, PC đồng bộ, máy trạm, iMac & All-in-One';
+      : kindInfo.subtitle;
 
   const statusBadge = (status: DeviceStatus) => {
     switch (status) {
@@ -337,7 +457,7 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>{kind === 'laptop' ? 'Nhập Laptop mới' : 'Nhập Máy tính PC'}</span>
+            <span>{kindInfo.addBtn}</span>
           </button>
         </div>
       </div>
@@ -596,7 +716,7 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
               <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <BookOpen className="h-4 w-4 text-amber-400" />
                 <span>
-                  Catalog Cấu hình {kind === 'laptop' ? 'Laptop' : 'Máy tính PC'} ({filteredCatalogItems.length} mẫu)
+                  {kindInfo.catalogTitle} ({filteredCatalogItems.length} mẫu)
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5">
@@ -657,19 +777,17 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
 
                       <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-2.5 space-y-1 text-xs">
                         <div>
-                          <span className="text-slate-400">CPU:</span>{' '}
+                          <span className="text-slate-400">{kindInfo.spec1Label}</span>{' '}
                           <strong className="text-slate-900 dark:text-slate-100">{preset.cpu}</strong>
                         </div>
                         <div>
-                          <span className="text-slate-400">RAM / Ổ cứng:</span>{' '}
+                          <span className="text-slate-400">{kindInfo.spec2Label}</span>{' '}
                           <span className="text-slate-700 dark:text-slate-200">
                             {preset.ram} · {preset.storage}
                           </span>
                         </div>
                         <div>
-                          <span className="text-slate-400">
-                            {kind === 'laptop' ? 'Màn hình / GPU:' : 'Đồ hoạ / Nguồn:'}
-                          </span>{' '}
+                          <span className="text-slate-400">{kindInfo.spec3Label}</span>{' '}
                           <span className="text-slate-700 dark:text-slate-200">
                             {preset.gpuOrScreen}
                           </span>
@@ -806,6 +924,14 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
                           )}
                           <button
                             type="button"
+                            title="Tạo mã QR kiểm kho (NV quét ĐT)"
+                            onClick={() => setQrDevice(dev)}
+                            className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-1.5 text-sky-400 hover:bg-sky-500/20"
+                          >
+                            <QrCode className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             title="In tem máy"
                             onClick={() => setLabelPreview(dev)}
                             className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5 text-slate-400 hover:text-sky-400"
@@ -835,7 +961,7 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
       <Modal
         open={showAddModal}
         onClose={() => setShowAddModal(false)}
-        title={kind === 'laptop' ? 'Nhập Laptop mới vào kho' : 'Nhập Máy tính PC mới vào kho'}
+        title={kindInfo.addModalTitle}
         maxWidth="xl"
       >
         <form onSubmit={handleAddDevice} className="space-y-4 text-xs">
@@ -854,7 +980,7 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
                 required
                 value={fBrand}
                 onChange={(e) => setFBrand(e.target.value)}
-                placeholder="HP, DELL, ASUS, MacBook..."
+                placeholder="HP, DELL, CANON, EZVIZ..."
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
               />
             </div>
@@ -865,7 +991,7 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
                 required
                 value={fModel}
                 onChange={(e) => setFModel(e.target.value)}
-                placeholder="Pavilion 15 / OptiPlex 7090..."
+                placeholder="Pavilion 15 / LBP 2900 / H6c Pro..."
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
               />
             </div>
@@ -884,7 +1010,7 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
                   type="button"
                   onClick={() => {
                     const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
-                    setFImei(`${kind === 'laptop' ? 'LP' : 'PC'}-${rand}`);
+                    setFImei(`${kindInfo.snPrefix}-${rand}`);
                   }}
                   className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 text-[11px] hover:border-amber-500"
                 >
@@ -1084,10 +1210,39 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
             ? `${sellTarget.brand} ${sellTarget.model} · SN: ${sellTarget.imeiOrSerial}`
             : undefined
         }
-        maxWidth="md"
+        maxWidth="lg"
       >
         {sellTarget && (
           <form onSubmit={handleConfirmSell} className="space-y-4 text-xs">
+            <div>
+              <label className="block font-medium text-slate-400 mb-1">
+                Chọn nhanh khách hàng có sẵn (tuỳ chọn)
+              </label>
+              <select
+                value={sCustomerId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSCustomerId(id);
+                  const found = state.customers.find((c) => c.id === id);
+                  if (found) {
+                    setSCustomerName(found.name);
+                    setSCustomerPhone(found.phone);
+                    if (found.address && !sDeliveryAddr) {
+                      setSDeliveryAddr(found.address);
+                    }
+                  }
+                }}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+              >
+                <option value="">— Nhập khách hàng mới bên dưới —</option>
+                {state.customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.phone})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block font-medium text-slate-400 mb-1">Tên khách hàng *</label>
@@ -1167,6 +1322,69 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
               </div>
             </div>
 
+            {/* Delivery toggle */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                  <Truck className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Hình thức giao nhận hàng</span>
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSDeliveryType('pickup')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                      sDeliveryType === 'pickup' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'
+                    }`}
+                  >
+                    Nhận tại tiệm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSDeliveryType('delivery')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                      sDeliveryType === 'delivery' ? 'bg-sky-500 text-slate-950' : 'text-slate-400'
+                    }`}
+                  >
+                    Giao tận nơi
+                  </button>
+                </div>
+              </div>
+
+              {sDeliveryType === 'delivery' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={sDeliveryAddr}
+                    onChange={(e) => setSDeliveryAddr(e.target.value)}
+                    placeholder="Địa chỉ giao hàng tận nơi..."
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  />
+                  <input
+                    type="text"
+                    value={sDeliveryMap}
+                    onChange={(e) => setSDeliveryMap(e.target.value)}
+                    placeholder="Link Google Maps vị trí giao..."
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  />
+                  <input
+                    type="text"
+                    value={sDeliveryStaff}
+                    onChange={(e) => setSDeliveryStaff(e.target.value)}
+                    placeholder="Nhân viên / Shipper giao..."
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  />
+                  <input
+                    type="text"
+                    value={sDeliveryNote}
+                    onChange={(e) => setSDeliveryNote(e.target.value)}
+                    placeholder="Ghi chú giao hàng..."
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  />
+                </div>
+              )}
+            </div>
+
             <div className="rounded-lg bg-slate-100 dark:bg-slate-900 p-3 flex justify-between items-center">
               <span>Lợi nhuận gộp dự kiến:</span>
               <span className="font-mono font-bold text-emerald-400 tabular-nums">
@@ -1190,6 +1408,62 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Post-Sale Quick Voucher & QR Actions */}
+      <Modal
+        open={!!lastSoldOrder}
+        onClose={() => setLastSoldOrder(null)}
+        title={`Đã xuất bán đơn ${lastSoldOrder?.code || ''}`}
+        subtitle="Chọn in hoặc xuất Excel Phiếu bán hàng, Phiếu bảo hành hoặc Mã QR giao hàng"
+        maxWidth="md"
+      >
+        {lastSoldOrder && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-emerald-200">
+              Đã tạo hóa đơn cho <strong>{lastSoldOrder.customerName}</strong> · Tổng thanh toán:{' '}
+              <strong className="font-mono">{formatVnd(lastSoldOrder.total)}</strong>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const ord = lastSoldOrder;
+                  setLastSoldOrder(null);
+                  setVoucherModal({ kind: 'sales', order: ord });
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2.5 font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Phiếu bán hàng</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ord = lastSoldOrder;
+                  setLastSoldOrder(null);
+                  setVoucherModal({ kind: 'warranty', order: ord });
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 font-semibold text-emerald-300 hover:bg-emerald-500/20"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Phiếu bảo hành</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ord = lastSoldOrder;
+                  setLastSoldOrder(null);
+                  setOrderQrTarget(ord);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2.5 font-semibold text-sky-300 hover:bg-sky-500/20"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>QR Giao &amp; BH</span>
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
 
@@ -1241,6 +1515,29 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
           </div>
         )}
       </Modal>
+
+      {/* Inventory QR Modal */}
+      <InventoryQrModal
+        open={!!qrDevice}
+        onClose={() => setQrDevice(null)}
+        device={qrDevice}
+        onPreviewInventoryQr={onPreviewInventoryQr}
+      />
+
+      {/* Order Delivery & Warranty QR Modal */}
+      <OrderDeliveryQrModal
+        order={orderQrTarget}
+        onClose={() => setOrderQrTarget(null)}
+        onPreviewOrderQr={onPreviewOrderQr}
+      />
+
+      {/* Sales / Warranty Voucher Modal */}
+      <VoucherPrintModal
+        open={!!voucherModal}
+        onClose={() => setVoucherModal(null)}
+        voucherKind={voucherModal?.kind || 'sales'}
+        order={voucherModal?.order}
+      />
     </div>
   );
 };

@@ -8,12 +8,18 @@ import {
   Printer,
   CheckCircle2,
   Laptop,
+  QrCode,
+  Truck,
+  FileSpreadsheet,
+  ShieldCheck,
 } from 'lucide-react';
-import { SalesOrder } from '../../types/erp';
+import { DeliveryStatus, SalesOrder } from '../../types/erp';
 import { useErpStore } from '../../store/useErpStore';
 import { formatDateTime, formatVnd } from '../../utils/format';
-import { Modal } from '../common/Modal';
+import { QrOrderDeliverySnapshot } from '../../utils/qrPayload';
 import { PartIconBadge } from '../common/PartIcon';
+import { OrderDeliveryQrModal } from '../common/OrderDeliveryQrModal';
+import { VoucherKind, VoucherPrintModal } from '../common/VoucherPrintModal';
 
 interface PosCartItem {
   partId: string;
@@ -24,8 +30,16 @@ interface PosCartItem {
   unitPrice: number;
 }
 
-export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'pos' }) => {
-  const { state, checkoutPos, sellDevice, notify } = useErpStore();
+interface PosViewProps {
+  mode?: 'pos' | 'device-sales';
+  onPreviewOrderQr?: (snapshot: QrOrderDeliverySnapshot) => void;
+}
+
+export const PosView: React.FC<PosViewProps> = ({
+  mode = 'pos',
+  onPreviewOrderQr,
+}) => {
+  const { state, checkoutPos, sellDevice, updateOrderDelivery, notify } = useErpStore();
 
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('ALL');
@@ -38,7 +52,18 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
   const [discount, setDiscount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<SalesOrder['paymentMethod']>('Tiền mặt');
   const [paidInput, setPaidInput] = useState<number | null>(null);
-  const [receiptOrder, setReceiptOrder] = useState<SalesOrder | null>(null);
+  const [warrantyMonths, setWarrantyMonths] = useState(3);
+  const [deliveryType, setDeliveryType] = useState<'pickup' | 'delivery'>('pickup');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryMapUrl, setDeliveryMapUrl] = useState('');
+  const [deliveryStaffName, setDeliveryStaffName] = useState('');
+  const [deliveryNote, setDeliveryNote] = useState('');
+
+  const [voucherModal, setVoucherModal] = useState<{
+    kind: VoucherKind;
+    order: SalesOrder;
+  } | null>(null);
+  const [qrOrderTarget, setQrOrderTarget] = useState<SalesOrder | null>(null);
 
   const filteredParts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -124,6 +149,9 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
     if (found) {
       setCustomerName(found.name);
       setCustomerPhone(found.phone);
+      if (found.address && !deliveryAddress) {
+        setDeliveryAddress(found.address);
+      }
       if (found.tier === 'technician') {
         setPriceTier('technician');
         notify(`Đã chuyển sang bảng Giá Thợ cho ${found.name}`, 'info');
@@ -150,12 +178,24 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
       discount,
       paidAmount: effectivePaid,
       paymentMethod,
+      warrantyMonths,
+      deliveryType,
+      deliveryStatus: deliveryType === 'delivery' ? 'preparing' : undefined,
+      deliveryAddress: deliveryType === 'delivery' ? deliveryAddress.trim() || undefined : undefined,
+      deliveryMapUrl: deliveryType === 'delivery' ? deliveryMapUrl.trim() || undefined : undefined,
+      deliveryStaffName: deliveryType === 'delivery' ? deliveryStaffName.trim() || undefined : undefined,
+      deliveryNote: deliveryType === 'delivery' ? deliveryNote.trim() || undefined : undefined,
     });
     if (order) {
-      setReceiptOrder(order);
+      setVoucherModal({ kind: 'sales', order });
       setCart([]);
       setDiscount(0);
       setPaidInput(null);
+      setDeliveryType('pickup');
+      setDeliveryAddress('');
+      setDeliveryMapUrl('');
+      setDeliveryStaffName('');
+      setDeliveryNote('');
     }
   };
 
@@ -167,7 +207,7 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
             Bán máy &amp; Xuất kho
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Xuất bán nhanh Laptop / PC theo IMEI &amp; theo dõi lịch sử đơn hàng đã xuất
+            Xuất bán nhanh Laptop / PC / Máy in / Camera theo IMEI, theo dõi giao hàng &amp; xuất phiếu bán / bảo hành Excel
           </p>
         </div>
 
@@ -188,7 +228,7 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
               />
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
               {availableDevices.map((dev) => (
                 <div
                   key={dev.id}
@@ -220,7 +260,7 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
                           paymentMethod: 'Chuyển khoản',
                           warrantyMonths: dev.warrantyMonths || 6,
                         });
-                        if (order) setReceiptOrder(order);
+                        if (order) setVoucherModal({ kind: 'sales', order });
                       }}
                       className="rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
                     >
@@ -239,36 +279,74 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
 
           {/* Orders Ledger */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-4 space-y-3">
-            <h2 className="text-sm font-semibold">Lịch sử hóa đơn xuất bán ({state.orders.length})</h2>
-            <div className="space-y-2 max-h-[520px] overflow-y-auto">
+            <h2 className="text-sm font-semibold">Lịch sử hóa đơn xuất bán &amp; Giao hàng ({state.orders.length})</h2>
+            <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
               {state.orders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 p-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 p-3 text-xs"
                 >
-                  <div>
-                    <div className="font-mono font-semibold text-amber-400">
-                      {ord.code} · {ord.customerName}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono font-semibold text-amber-400 flex flex-wrap items-center gap-1.5">
+                      <span>{ord.code} · {ord.customerName}</span>
+                      {ord.deliveryType === 'delivery' && (
+                        <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-sans text-sky-300">
+                          <Truck className="h-3 w-3" />
+                          <span>Giao tận nơi</span>
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
+                    <div className="text-[11px] text-slate-400 mt-0.5 truncate">
                       {ord.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {formatDateTime(ord.createdAt)} · {ord.paymentMethod}
+                    <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                      <span>{formatDateTime(ord.createdAt)} · {ord.paymentMethod}</span>
+                      <select
+                        value={ord.deliveryStatus || (ord.deliveryType === 'delivery' ? 'preparing' : 'delivered')}
+                        onChange={(e) =>
+                          updateOrderDelivery(ord.id, {
+                            deliveryType: 'delivery',
+                            deliveryStatus: e.target.value as DeliveryStatus,
+                          })
+                        }
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-1.5 py-0.5 text-[10px]"
+                      >
+                        <option value="preparing">Chuẩn bị giao</option>
+                        <option value="shipping">Đang giao tận nơi</option>
+                        <option value="delivered">Đã giao</option>
+                      </select>
                     </div>
                   </div>
-                  <div className="text-right space-y-1 shrink-0">
+                  <div className="text-right space-y-1.5 shrink-0">
                     <div className="font-mono font-bold text-emerald-400 tabular-nums">
                       {formatVnd(ord.total)}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setReceiptOrder(ord)}
-                      className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      <Printer className="h-3 w-3" />
-                      <span>Xem phiếu</span>
-                    </button>
+                    <div className="flex flex-wrap justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setVoucherModal({ kind: 'sales', order: ord })}
+                        className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[10px] hover:border-amber-500"
+                      >
+                        <FileSpreadsheet className="h-3 w-3" />
+                        <span>Phiếu bán</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVoucherModal({ kind: 'warranty', order: ord })}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        <ShieldCheck className="h-3 w-3" />
+                        <span>Phiếu BH</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQrOrderTarget(ord)}
+                        className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-300 hover:bg-sky-500/20"
+                      >
+                        <QrCode className="h-3 w-3" />
+                        <span>QR</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -276,74 +354,18 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
           </div>
         </div>
 
-        {/* Receipt Modal */}
-        <Modal
-          open={!!receiptOrder}
-          onClose={() => setReceiptOrder(null)}
-          title="Hóa đơn bán hàng"
-          maxWidth="md"
-        >
-          {receiptOrder && (
-            <div className="space-y-4 text-xs">
-              <div className="rounded-xl border border-slate-200 bg-white p-4 text-slate-900 space-y-3">
-                <div className="text-center border-b border-slate-200 pb-2">
-                  <div className="font-bold text-base">{state.settings.storeName}</div>
-                  <div className="text-[11px] text-slate-500">
-                    {state.settings.address} · ĐT: {state.settings.phone}
-                  </div>
-                  <div className="font-mono font-bold text-sm mt-1">
-                    HÓA ĐƠN: {receiptOrder.code}
-                  </div>
-                </div>
-                <div className="flex justify-between text-[11px]">
-                  <span>Khách: <strong>{receiptOrder.customerName}</strong></span>
-                  <span>Ngày: {formatDateTime(receiptOrder.createdAt)}</span>
-                </div>
-                <table className="w-full text-left border-t border-b border-slate-200 py-1">
-                  <thead>
-                    <tr className="text-[10px] text-slate-500">
-                      <th className="py-1">Sản phẩm</th>
-                      <th className="py-1 text-center">SL</th>
-                      <th className="py-1 text-right">Thành tiền</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {receiptOrder.items.map((item) => (
-                      <tr key={item.id} className="border-t border-slate-100">
-                        <td className="py-1.5 pr-2">{item.name}</td>
-                        <td className="py-1.5 text-center font-mono">{item.qty}</td>
-                        <td className="py-1.5 text-right font-mono">
-                          {formatVnd(item.qty * item.unitPrice)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div className="space-y-1 text-right font-mono">
-                  <div>Tổng cộng: <strong>{formatVnd(receiptOrder.total)}</strong></div>
-                  <div>Đã thanh toán ({receiptOrder.paymentMethod}): {formatVnd(receiptOrder.paidAmount)}</div>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 no-print">
-                <button
-                  type="button"
-                  onClick={() => setReceiptOrder(null)}
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium"
-                >
-                  Đóng
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>In hóa đơn</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </Modal>
+        <VoucherPrintModal
+          open={!!voucherModal}
+          onClose={() => setVoucherModal(null)}
+          voucherKind={voucherModal?.kind || 'sales'}
+          order={voucherModal?.order}
+        />
+
+        <OrderDeliveryQrModal
+          order={qrOrderTarget}
+          onClose={() => setQrOrderTarget(null)}
+          onPreviewOrderQr={onPreviewOrderQr}
+        />
       </div>
     );
   }
@@ -488,7 +510,9 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
                   {c.tier === 'technician'
                     ? ' [Thợ quen]'
                     : c.tier === 'vip'
-                    ? ' [VIP Thân thiết]'
+                    ? ' [VIP]'
+                    : c.tier === 'loyal'
+                    ? ' [Thân thiết]'
                     : c.tier === 'agency'
                     ? ' [Đại lý]'
                     : ''}
@@ -615,6 +639,73 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
               />
             </div>
 
+            <div className="grid grid-cols-2 gap-2 items-center">
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0e1523] px-2.5 py-1.5">
+                <span className="text-slate-400">Bảo hành:</span>
+                <select
+                  value={warrantyMonths}
+                  onChange={(e) => setWarrantyMonths(Number(e.target.value))}
+                  className="bg-transparent font-mono font-semibold focus:outline-none"
+                >
+                  <option value={0}>0T</option>
+                  <option value={1}>1 tháng</option>
+                  <option value={3}>3 tháng</option>
+                  <option value={6}>6 tháng</option>
+                  <option value={12}>12 tháng</option>
+                  <option value={24}>24 tháng</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDeliveryType((prev) => (prev === 'delivery' ? 'pickup' : 'delivery'))
+                }
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-semibold transition-colors ${
+                  deliveryType === 'delivery'
+                    ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-400 hover:border-sky-500/50'
+                }`}
+              >
+                <Truck className="h-3.5 w-3.5" />
+                <span>{deliveryType === 'delivery' ? 'Giao tận nơi: BẬT' : 'Nhận tại tiệm'}</span>
+              </button>
+            </div>
+
+            {deliveryType === 'delivery' && (
+              <div className="rounded-lg border border-sky-500/35 bg-sky-500/10 p-2.5 space-y-2">
+                <input
+                  type="text"
+                  value={deliveryAddress}
+                  onChange={(e) => setDeliveryAddress(e.target.value)}
+                  placeholder="Địa chỉ giao hàng tận nơi..."
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px]"
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={deliveryMapUrl}
+                    onChange={(e) => setDeliveryMapUrl(e.target.value)}
+                    placeholder="Link GG Maps..."
+                    className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]"
+                  />
+                  <input
+                    type="text"
+                    value={deliveryStaffName}
+                    onChange={(e) => setDeliveryStaffName(e.target.value)}
+                    placeholder="NV giao hàng..."
+                    className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={deliveryNote}
+                  onChange={(e) => setDeliveryNote(e.target.value)}
+                  placeholder="Ghi chú giao tận nơi (giờ giao, kiểm tra)..."
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px]"
+                />
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleCheckout}
@@ -622,85 +713,99 @@ export const PosView: React.FC<{ mode?: 'pos' | 'device-sales' }> = ({ mode = 'p
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-40 transition-colors"
             >
               <CheckCircle2 className="h-4 w-4" />
-              <span>Thanh toán &amp; In hóa đơn</span>
+              <span>Thanh toán &amp; Xuất Phiếu / Excel</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Receipt Modal */}
-      <Modal
-        open={!!receiptOrder}
-        onClose={() => setReceiptOrder(null)}
-        title="Hóa đơn bán lẻ POS"
-        maxWidth="md"
-      >
-        {receiptOrder && (
-          <div className="space-y-4 text-xs">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 text-slate-900 space-y-2.5">
-              <div className="text-center border-b border-slate-200 pb-2">
-                <div className="font-bold text-base">{state.settings.storeName}</div>
-                <div className="text-[11px] text-slate-500">
-                  {state.settings.address} · ĐT: {state.settings.phone}
+      {/* Recent POS & Delivery Orders */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold">
+            Đơn POS gần đây &amp; Theo dõi giao tận nơi ({state.orders.length})
+          </h2>
+          <span className="text-[11px] text-slate-400">
+            Xuất Excel / In Phiếu bán hàng, Phiếu bảo hành hoặc tạo QR Giao hàng ngay
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          {state.orders.slice(0, 8).map((ord) => (
+            <div
+              key={ord.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0e1523] p-3 text-xs"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="font-mono font-bold text-amber-400 flex items-center gap-1.5">
+                  <span>{ord.code}</span>
+                  <span className="font-sans text-slate-900 dark:text-white truncate">
+                    · {ord.customerName}
+                  </span>
                 </div>
-                <div className="font-mono font-bold mt-1">HÓA ĐƠN: {receiptOrder.code}</div>
+                <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                  {ord.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
+                  <span className="font-mono font-bold text-emerald-400">{formatVnd(ord.total)}</span>
+                  <select
+                    value={ord.deliveryStatus || (ord.deliveryType === 'delivery' ? 'preparing' : 'delivered')}
+                    onChange={(e) =>
+                      updateOrderDelivery(ord.id, {
+                        deliveryType: 'delivery',
+                        deliveryStatus: e.target.value as DeliveryStatus,
+                      })
+                    }
+                    className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-[10px]"
+                  >
+                    <option value="preparing">Chuẩn bị giao</option>
+                    <option value="shipping">Đang giao tận nơi</option>
+                    <option value="delivered">Đã giao</option>
+                  </select>
+                </div>
               </div>
-              <div className="flex justify-between text-[11px]">
-                <span>Khách hàng: <strong>{receiptOrder.customerName}</strong></span>
-                <span>{formatDateTime(receiptOrder.createdAt)}</span>
-              </div>
-              <table className="w-full border-t border-b border-slate-200">
-                <thead>
-                  <tr className="text-[10px] text-slate-500">
-                    <th className="py-1 text-left">Mặt hàng</th>
-                    <th className="py-1 text-center">SL</th>
-                    <th className="py-1 text-right">Thành tiền</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {receiptOrder.items.map((item) => (
-                    <tr key={item.id} className="border-t border-slate-100">
-                      <td className="py-1.5 pr-2">{item.name}</td>
-                      <td className="py-1.5 text-center font-mono">{item.qty}</td>
-                      <td className="py-1.5 text-right font-mono">
-                        {formatVnd(item.qty * item.unitPrice)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="text-right font-mono space-y-0.5">
-                {receiptOrder.discount > 0 && (
-                  <div>Giảm giá: -{formatVnd(receiptOrder.discount)}</div>
-                )}
-                <div className="text-sm font-bold">
-                  Tổng cộng: {formatVnd(receiptOrder.total)}
-                </div>
-                <div className="text-[11px] text-slate-600">
-                  Đã thu ({receiptOrder.paymentMethod}): {formatVnd(receiptOrder.paidAmount)}
-                </div>
+              <div className="flex flex-wrap gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setVoucherModal({ kind: 'sales', order: ord })}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[10px] hover:border-amber-500"
+                >
+                  <Printer className="h-3 w-3" />
+                  <span>Phiếu bán</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVoucherModal({ kind: 'warranty', order: ord })}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-300"
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  <span>BH</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrOrderTarget(ord)}
+                  className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-300"
+                >
+                  <QrCode className="h-3 w-3" />
+                  <span>QR</span>
+                </button>
               </div>
             </div>
-            <div className="flex justify-end gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => setReceiptOrder(null)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium"
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>In hóa đơn</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+          ))}
+        </div>
+      </div>
+
+      <VoucherPrintModal
+        open={!!voucherModal}
+        onClose={() => setVoucherModal(null)}
+        voucherKind={voucherModal?.kind || 'sales'}
+        order={voucherModal?.order}
+      />
+
+      <OrderDeliveryQrModal
+        order={qrOrderTarget}
+        onClose={() => setQrOrderTarget(null)}
+        onPreviewOrderQr={onPreviewOrderQr}
+      />
     </div>
   );
 };

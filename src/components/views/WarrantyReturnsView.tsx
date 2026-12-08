@@ -24,7 +24,8 @@ import { RepairTicket, WarrantyStep } from '../../types/erp';
 import { formatDate, formatDateTime, formatVnd } from '../../utils/format';
 import { Modal } from '../common/Modal';
 import { PartIconBadge, PartIconPicker } from '../common/PartIcon';
-import { TicketQrImage, TicketQrModal } from '../common/TicketQrModal';
+import { TicketQrModal } from '../common/TicketQrModal';
+import { VoucherPrintModal } from '../common/VoucherPrintModal';
 
 interface WarrantyReturnsViewProps {
   onPreviewCustomerQr?: (ticket: RepairTicket) => void;
@@ -1243,75 +1244,13 @@ export const WarrantyReturnsView: React.FC<WarrantyReturnsViewProps> = ({
         )}
       </Modal>
 
-      {/* Print Warranty Receipt Modal */}
-      <Modal
+      {/* Print & Excel Export Warranty Voucher Modal */}
+      <VoucherPrintModal
         open={!!printClaim}
         onClose={() => setPrintClaim(null)}
-        title="Biên nhận tiếp nhận & xử lý bảo hành"
-        maxWidth="md"
-      >
-        {printClaim && (
-          <div className="space-y-4 text-xs">
-            <div className="rounded-xl border border-slate-300 bg-white p-5 text-slate-900 space-y-2.5">
-              <div className="text-center border-b border-slate-200 pb-2">
-                <div className="font-bold text-base">{state.settings.storeName} — BẢO HÀNH SỬA CHỮA</div>
-                <div className="text-[11px] text-slate-500">
-                  {state.settings.address} · Hotline: {state.settings.phone}
-                </div>
-                <div className="font-mono font-bold text-sm mt-1">
-                  PHIẾU BH: {printClaim.code}
-                </div>
-                {printClaim.parentTicketCode && (
-                  <div className="text-[11px] font-mono text-slate-600">
-                    Theo phiếu sửa gốc: {printClaim.parentTicketCode}
-                  </div>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <div>Khách hàng: <strong>{printClaim.customerName}</strong></div>
-                <div>SĐT: <strong className="font-mono">{printClaim.customerPhone}</strong></div>
-                <div>Thiết bị: <strong>{printClaim.deviceName}</strong></div>
-                <div>Serial/IMEI: <strong className="font-mono">{printClaim.imeiOrSn}</strong></div>
-              </div>
-              <div className="border-t border-slate-200 pt-2">
-                <div><strong>Tình trạng lỗi lại:</strong> {printClaim.issue}</div>
-                <div className="mt-1">
-                  <strong>Phân loại:</strong>{' '}
-                  {RESOLUTION_LABELS[printClaim.warrantyResolution || 'free_warranty'].label}
-                </div>
-              </div>
-              <div className="border-t border-slate-200 pt-2 flex justify-between font-mono text-[11px]">
-                <span>Ngày nhận: {formatDateTime(printClaim.createdAt)}</span>
-                <span>Chi phí thu thêm: <strong>{formatVnd(printClaim.quotedPrice)}</strong></span>
-              </div>
-              <div className="border-t border-slate-200 pt-3 flex items-center justify-between gap-3">
-                <div className="text-[11px] text-slate-600 space-y-0.5">
-                  <div className="font-bold text-slate-900">Quét mã QR theo dõi bảo hành</div>
-                  <div>Kiểm tra tiến độ xử lý, linh kiện đổi mới và hạn bảo hành trực tuyến.</div>
-                </div>
-                <TicketQrImage ticket={printClaim} size={84} className="shrink-0" />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => setPrintClaim(null)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium"
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>In biên nhận BH</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        voucherKind="warranty"
+        ticket={printClaim}
+      />
 
       <TicketQrModal
         ticket={qrClaim}

@@ -528,3 +528,50 @@ export function buildMonthlyTelegramReport(state: ErpState, monthStr: string): s
 
   return lines.join('\n');
 }
+
+export function buildAttendanceEodTelegramReport(
+  state: ErpState,
+  record: {
+    staffName: string;
+    staffRole: string;
+    date: string;
+    checkInAt: string;
+    checkOutAt?: string;
+    workMinutes?: number;
+    lateMinutes?: number;
+    overtimeMinutes?: number;
+    jobsCompletedCount?: number;
+    shopJobsCount?: number;
+    onsiteJobsCount?: number;
+    commissionTotal?: number;
+    note?: string;
+  }
+): string {
+  const hrs = Math.floor((record.workMinutes || 0) / 60);
+  const mins = (record.workMinutes || 0) % 60;
+  const inTime = new Date(record.checkInAt).toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const outTime = record.checkOutAt
+    ? new Date(record.checkOutAt).toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '—';
+
+  const lines: string[] = [
+    `🕘 [${state.settings.storeName}] CHẤM CÔNG CUỐI NGÀY (${record.date.split('-').reverse().join('/')})`,
+    `👤 Nhân viên: ${record.staffName} (${record.staffRole})`,
+    `⏰ Giờ vào: ${inTime} → Giờ ra: ${outTime} (Tổng ${hrs}g ${mins}p)`,
+    `📌 Đi muộn: ${record.lateMinutes || 0} phút | Tăng ca: ${record.overtimeMinutes || 0} phút`,
+    `🔧 Kèo xong hôm nay: ${record.jobsCompletedCount || 0} kèo (Tiệm ${record.shopJobsCount || 0} · Ngoài ${record.onsiteJobsCount || 0})`,
+    `💸 Hoa hồng ngày: ${formatVnd(record.commissionTotal || 0)}`,
+  ];
+
+  if (record.note) {
+    lines.push(`📝 Ghi chú: ${record.note}`);
+  }
+
+  return lines.join('\n');
+}

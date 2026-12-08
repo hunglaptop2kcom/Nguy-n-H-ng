@@ -33,6 +33,8 @@ const TAB_TITLES: Record<NavTab, string> = {
   inbound: 'Nhập hàng',
   'laptop-inventory': 'Kho Laptop',
   'pc-inventory': 'Kho Máy tính PC',
+  'printer-inventory': 'Kho Máy in',
+  'camera-inventory': 'Kho Camera',
   pos: 'Bán Phụ Kiện (POS)',
   'parts-inventory': 'Kho Phụ kiện & Linh kiện',
   'device-sales': 'Bán máy & Xuất kho',
@@ -46,12 +48,14 @@ const TAB_TITLES: Record<NavTab, string> = {
   'warranty-returns': 'Nhận máy BH & Lỗi lại',
   'defective-liquidation': 'Máy lỗi & Thanh lý',
   'repair-expenses': 'Chi phí sửa chữa',
+  'qr-center': 'Trung tâm Mã QR Tra cứu & Kiểm kho',
   'catalog-admin': 'Quản trị danh mục',
   'business-model': 'Mô hình kinh doanh',
   reports: 'Báo cáo',
   'activity-log': 'Nhật ký',
   staff: 'Quản lý Nhân viên',
   'device-sync': 'Kết nối nhiều thiết bị',
+  'workspace-hub': 'Google Sheets, Lịch & Firestore',
   'system-admin': 'Quản trị & Sao lưu',
 };
 

@@ -82,6 +82,24 @@ export const TELEGRAM_BOT_COMMANDS: TelegramBotCommandMeta[] = [
     usageHint: 'Danh sách bộ PC lắp sẵn, giữ cọc & cấu hình nổi bật',
   },
   {
+    command: 'mayin',
+    description: 'Chi tiết kho Máy in sẵn bán & giá niêm yết',
+    stageLabel: 'Kho Máy in',
+    usageHint: 'Danh sách Máy in Canon, Brother, HP, Epson trong kho',
+  },
+  {
+    command: 'camera',
+    description: 'Chi tiết kho Camera an ninh WiFi / PoE trong kho',
+    stageLabel: 'Kho Camera',
+    usageHint: 'Danh sách Camera Ezviz, Imou, Hikvision, Dahua trong kho',
+  },
+  {
+    command: 'chamcong',
+    description: 'Bảng chấm công hôm nay & tổng hợp giờ làm tháng',
+    stageLabel: 'Chấm công & Giờ làm',
+    usageHint: 'Ai đã check-in, giờ vào/ra, đi muộn & tổng ngày công tháng',
+  },
+  {
     command: 'doanhthu',
     description: 'Doanh thu, chi phí & hoa hồng hôm nay và tháng này',
     stageLabel: 'Doanh thu & Tài chính',
@@ -272,8 +290,10 @@ export function buildFullCompanyTelegramReport(
   const laptopReserved = devices.filter((d) => d.kind === 'laptop' && d.status === 'reserved');
   const pcAvail = devices.filter((d) => d.kind === 'pc' && d.status === 'available');
   const pcReserved = devices.filter((d) => d.kind === 'pc' && d.status === 'reserved');
+  const printerAvail = devices.filter((d) => d.kind === 'printer' && d.status === 'available');
+  const cameraAvail = devices.filter((d) => d.kind === 'camera' && d.status === 'available');
   const defectiveDevices = devices.filter((d) => d.status === 'defective');
-  const totalDeviceCost = [...laptopAvail, ...laptopReserved, ...pcAvail, ...pcReserved].reduce(
+  const totalDeviceCost = [...laptopAvail, ...laptopReserved, ...pcAvail, ...pcReserved, ...printerAvail, ...cameraAvail].reduce(
     (sum, d) => sum + (d.costPrice || 0),
     0
   );
@@ -349,6 +369,7 @@ export function buildFullCompanyTelegramReport(
     } | 🖥 PC: ${pcAvail.length} sẵn bán${
       pcReserved.length ? ` (${pcReserved.length} giữ cọc)` : ''
     }`,
+    `• 🖨 Máy in: ${printerAvail.length} sẵn bán | 📷 Camera: ${cameraAvail.length} sẵn bán`,
     `• Giá trị tồn máy: ${formatVnd(totalDeviceCost)} | Máy lỗi/thanh lý: ${defectiveDevices.length}`,
     `• 🧩 Linh kiện: ${parts.length} mã | ⚠️ Sắp hết/Hết hàng: ${lowStockParts.length} mã`,
   ];
@@ -922,6 +943,83 @@ export function buildPcStageReport(state: ErpState, now: Date = new Date()): str
   return lines.join('\n').slice(0, 4096);
 }
 
+export function buildDeviceKindStageReport(
+  state: ErpState,
+  kind: 'printer' | 'camera',
+  now: Date = new Date()
+): string {
+  const storeName = state.settings?.storeName || '2KCom';
+  const items = (state.devices || []).filter((d) => d.kind === kind);
+  const avail = items.filter((d) => d.status === 'available');
+  const reserved = items.filter((d) => d.status === 'reserved');
+  const sold = items.filter((d) => d.status === 'sold');
+  const totalCost = [...avail, ...reserved].reduce((s, d) => s + (d.costPrice || 0), 0);
+  const icon = kind === 'printer' ? '🖨️' : '📷';
+  const title = kind === 'printer' ? 'KHO MÁY IN' : 'KHO CAMERA AN NINH';
+
+  const lines: string[] = [
+    `${icon} [${storeName}] CHI TIẾT ${title}`,
+    `🕒 ${formatClockTime(now)}`,
+    `• Sẵn bán: ${avail.length} | Giữ cọc: ${reserved.length} | Đã bán: ${sold.length}`,
+    `• Tổng vốn tồn kho: ${formatVnd(totalCost)}`,
+    '',
+    `📋 DANH SÁCH ${kind === 'printer' ? 'MÁY IN' : 'CAMERA'} SẴN BÁN:`,
+  ];
+
+  const stockList = [...avail, ...reserved];
+  if (stockList.length === 0) {
+    lines.push(`• Hiện chưa có ${kind === 'printer' ? 'máy in' : 'camera'} nào sẵn bán trong kho.`);
+  } else {
+    for (const d of stockList.slice(0, 12)) {
+      lines.push(
+        `• ${d.brand} ${d.model} [${d.status === 'reserved' ? 'Giữ cọc' : 'Sẵn bán'}] — ${d.specs} | Bán: ${formatVnd(d.retailPrice)}`
+      );
+    }
+  }
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildAttendanceStageReport(state: ErpState, now: Date = new Date()): string {
+  const todayKey = getLocalDateKeyFromDate(now);
+  const monthKey = getLocalMonthKeyFromDate(now);
+  const storeName = state.settings?.storeName || '2KCom';
+  const records = state.attendanceRecords || [];
+  const todayRecs = records.filter((r) => r.date === todayKey);
+  const monthRecs = records.filter((r) => r.date.startsWith(monthKey));
+
+  const lines: string[] = [
+    `🕘 [${storeName}] CHẤM CÔNG HÔM NAY & THÁNG ${now.getMonth() + 1}/${now.getFullYear()}`,
+    `🕒 Giờ làm chuẩn: ${state.settings?.workShiftStart || '08:00'} – ${state.settings?.workShiftEnd || '17:30'}`,
+    '',
+    `📅 HÔM NAY (${todayKey.split('-').reverse().join('/')}): ${todayRecs.length} nhân viên đã chấm công`,
+  ];
+
+  if (todayRecs.length === 0) {
+    lines.push('• Chưa có nhân viên nào bấm chấm công đầu ngày hôm nay.');
+  } else {
+    for (const r of todayRecs) {
+      const inStr = new Date(r.checkInAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      const outStr = r.checkOutAt
+        ? new Date(r.checkOutAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        : 'Đang làm việc';
+      lines.push(
+        `• ${r.staffName}: Vào ${inStr} → ${outStr}${r.lateMinutes ? ` (Muộn ${r.lateMinutes}p)` : ''}`
+      );
+    }
+  }
+
+  lines.push('');
+  lines.push(`📊 TỔNG HỢP CÔNG THÁNG ${now.getMonth() + 1}/${now.getFullYear()}:`);
+  for (const s of (state.staff || []).filter((x) => x.active)) {
+    const mine = monthRecs.filter((r) => r.staffName === s.name);
+    const totalHours = Math.round((mine.reduce((sum, r) => sum + (r.workMinutes || 0), 0) / 60) * 10) / 10;
+    const totalComm = mine.reduce((sum, r) => sum + (r.commissionTotal || 0), 0);
+    lines.push(`• ${s.name}: ${mine.length} ngày công · ${totalHours} giờ · HH ${formatVnd(totalComm)}`);
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
 export function buildCommissionStageReport(state: ErpState, now: Date = new Date()): string {
   const todayKey = getLocalDateKeyFromDate(now);
   const monthKey = getLocalMonthKeyFromDate(now);
@@ -1238,6 +1336,15 @@ export function renderAuthorizedTelegramCommand(
       return buildLaptopStageReport(stateSnapshot, now);
     case '/pc':
       return buildPcStageReport(stateSnapshot, now);
+    case '/mayin':
+    case '/printer':
+      return buildDeviceKindStageReport(stateSnapshot, 'printer', now);
+    case '/camera':
+    case '/cam':
+      return buildDeviceKindStageReport(stateSnapshot, 'camera', now);
+    case '/chamcong':
+    case '/attendance':
+      return buildAttendanceStageReport(stateSnapshot, now);
     case '/doanhthu':
     case '/taichinh':
       return buildRevenueStageReport(stateSnapshot, now);

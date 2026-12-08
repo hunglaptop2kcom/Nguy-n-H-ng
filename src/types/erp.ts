@@ -3,6 +3,8 @@ export type NavTab =
   | 'inbound'
   | 'laptop-inventory'
   | 'pc-inventory'
+  | 'printer-inventory'
+  | 'camera-inventory'
   | 'pos'
   | 'parts-inventory'
   | 'device-sales'
@@ -22,10 +24,12 @@ export type NavTab =
   | 'activity-log'
   | 'staff'
   | 'team-chat'
+  | 'qr-center'
   | 'device-sync'
+  | 'workspace-hub'
   | 'system-admin';
 
-export type DeviceKind = 'laptop' | 'pc';
+export type DeviceKind = 'laptop' | 'pc' | 'printer' | 'camera';
 export type DeviceStatus = 'available' | 'reserved' | 'warranty' | 'defective' | 'sold';
 
 export interface DeviceItem {
@@ -137,6 +141,7 @@ export interface RepairTicket {
 export type CustomerTier =
   | 'potential'
   | 'vip'
+  | 'loyal'
   | 'technician'
   | 'agency'
   | 'retail'
@@ -168,6 +173,8 @@ export interface OrderLineItem {
   unitCost: number;
 }
 
+export type DeliveryStatus = 'preparing' | 'shipping' | 'delivered';
+
 export interface SalesOrder {
   id: string;
   code: string;
@@ -183,6 +190,14 @@ export interface SalesOrder {
   paidAmount: number;
   paymentMethod: 'Tiền mặt' | 'Chuyển khoản' | 'Quẹt thẻ' | 'Ghi nợ';
   staffName: string;
+  warrantyMonths?: number;
+  deliveryType?: 'pickup' | 'delivery';
+  deliveryStatus?: DeliveryStatus;
+  deliveryAddress?: string;
+  deliveryMapUrl?: string;
+  deliveryStaffName?: string;
+  deliveryNote?: string;
+  deliveredAt?: string;
   createdAt: string;
 }
 
@@ -258,6 +273,9 @@ export interface StoreSettings {
   lunchBreakEnd?: string;
   lunchBreakManualOff?: boolean;
   lunchBreakNote?: string;
+  workShiftStart?: string; // e.g. '08:00'
+  workShiftEnd?: string; // e.g. '17:30'
+  requireCheckInForJobs?: boolean;
   telegramChatId?: string;
   telegramRealtimeEnabled?: boolean;
   telegramIncludeCommission?: boolean;
@@ -304,8 +322,15 @@ export interface ServiceJobData {
   rewardAmount: number;
   priority: 'Bình thường' | 'Gấp' | 'VIP';
   locationType?: JobLocationType;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
   customerAddress?: string;
   mapUrl?: string;
+  scheduledAt?: string;
+  calledCustomerAt?: string;
+  callNote?: string;
+  receivedToShopAt?: string;
   fixedCommission?: number;
   manualCommission?: number;
   commissionNote?: string;
@@ -331,6 +356,26 @@ export interface TeamChatMessage {
   createdAt: string;
 }
 
+export interface AttendanceRecord {
+  id: string;
+  staffId: string;
+  staffName: string;
+  staffRole: StaffMember['role'];
+  date: string; // YYYY-MM-DD local
+  checkInAt: string;
+  checkOutAt?: string;
+  workMinutes?: number;
+  lateMinutes?: number;
+  overtimeMinutes?: number;
+  jobsCompletedCount?: number;
+  shopJobsCount?: number;
+  onsiteJobsCount?: number;
+  commissionTotal?: number;
+  status: 'working' | 'checked_out';
+  note?: string;
+  eodTelegramSent?: boolean;
+}
+
 export interface TelegramReportLog {
   id: string;
   type: 'realtime' | 'daily' | 'monthly' | 'company' | 'test';
@@ -351,6 +396,7 @@ export interface ErpState {
   inboundReceipts: InboundReceipt[];
   expenses: RepairExpense[];
   staff: StaffMember[];
+  attendanceRecords?: AttendanceRecord[];
   logs: ActivityLog[];
   chatMessages: TeamChatMessage[];
   telegramReports?: TelegramReportLog[];

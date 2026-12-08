@@ -26,12 +26,14 @@ import {
   downloadDriveBackup,
   DriveBackupFile,
   driveLogout,
+  getCurrentDriveUser,
   getDriveAccessToken,
   googleDriveSignIn,
   initDriveAuth,
   listDriveBackups,
   overwriteDriveBackup,
 } from '../../utils/googleDrive';
+import { syncWorkspaceToFirestore } from '../../utils/firestoreSync';
 import { isSafeHttpUrl } from '../../utils/urlSafety';
 import {
   TELEGRAM_BOT_COMMANDS,
@@ -134,7 +136,7 @@ export const AdminBackupTelegramSection: React.FC = () => {
   const [serverBusy, setServerBusy] = useState(false);
 
   // Google Drive Auth & Files (token kept only in memory)
-  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveUser, setDriveUser] = useState<User | null>(() => getCurrentDriveUser());
   const [driveToken, setDriveToken] = useState<string | null>(() => getDriveAccessToken());
   const [driveFiles, setDriveFiles] = useState<DriveBackupFile[]>([]);
   const [driveBusy, setDriveBusy] = useState(false);
@@ -207,6 +209,12 @@ export const AdminBackupTelegramSection: React.FC = () => {
     );
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (driveToken) {
+      void refreshDriveFiles(driveToken);
+    }
+  }, [driveToken, refreshDriveFiles]);
 
   const handleSaveTelegram = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -886,7 +894,7 @@ export const AdminBackupTelegramSection: React.FC = () => {
             </div>
 
             {driveToken ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   disabled={driveBusy}
@@ -895,6 +903,28 @@ export const AdminBackupTelegramSection: React.FC = () => {
                 >
                   <HardDrive className="h-3.5 w-3.5" />
                   <span>Sao lưu lên Drive</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={driveBusy}
+                  onClick={async () => {
+                    setDriveBusy(true);
+                    try {
+                      const res = await syncWorkspaceToFirestore(state);
+                      notify(`Đã đồng bộ ${res.syncedRepairs} phiếu lên Firebase Firestore`);
+                    } catch (err) {
+                      notify(
+                        err instanceof Error ? err.message : 'Đồng bộ Firestore thất bại',
+                        'error'
+                      );
+                    } finally {
+                      setDriveBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  <span>Lưu Firestore</span>
                 </button>
                 <button
                   type="button"

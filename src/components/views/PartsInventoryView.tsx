@@ -14,23 +14,28 @@ import {
   PackagePlus,
   Pencil,
   Trash2,
+  QrCode,
 } from 'lucide-react';
 import { PartItem } from '../../types/erp';
 import { useErpStore } from '../../store/useErpStore';
 import { downloadCsv, formatDateTime, formatShortTrieu, formatVnd } from '../../utils/format';
+import { QrInventorySnapshot } from '../../utils/qrPayload';
 import { Modal } from '../common/Modal';
+import { InventoryQrModal } from '../common/InventoryQrModal';
 import { PartIconBadge, PartIconPicker, inferPartIconKey } from '../common/PartIcon';
 
 interface PartsInventoryViewProps {
   defaultLowStockOnly?: boolean;
   externalAddOpen?: boolean;
   onCloseExternalAdd?: () => void;
+  onPreviewInventoryQr?: (snapshot: QrInventorySnapshot) => void;
 }
 
 export const PartsInventoryView: React.FC<PartsInventoryViewProps> = ({
   defaultLowStockOnly = false,
   externalAddOpen = false,
   onCloseExternalAdd,
+  onPreviewInventoryQr,
 }) => {
   const { state, addPart, updatePart, deletePart, restockPart, importPartsBulk, updateSettings, notify } =
     useErpStore();
@@ -45,6 +50,7 @@ export const PartsInventoryView: React.FC<PartsInventoryViewProps> = ({
   const [showAddFolder, setShowAddFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [qrPart, setQrPart] = useState<PartItem | null>(null);
 
   const [partModalOpen, setPartModalOpen] = useState(false);
   const [editingPart, setEditingPart] = useState<PartItem | null>(null);
@@ -646,6 +652,14 @@ export const PartsInventoryView: React.FC<PartsInventoryViewProps> = ({
                           </button>
                           <button
                             type="button"
+                            title="Tạo mã QR kiểm kho (NV quét ĐT)"
+                            onClick={() => setQrPart(part)}
+                            className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-1.5 text-sky-400 hover:bg-sky-500/20"
+                          >
+                            <QrCode className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             title="Chỉnh sửa"
                             onClick={() => openEditModal(part)}
                             className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5 text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -1048,6 +1062,13 @@ export const PartsInventoryView: React.FC<PartsInventoryViewProps> = ({
           )}
         </div>
       </Modal>
+
+      <InventoryQrModal
+        open={!!qrPart}
+        onClose={() => setQrPart(null)}
+        part={qrPart}
+        onPreviewInventoryQr={onPreviewInventoryQr}
+      />
     </div>
   );
 };

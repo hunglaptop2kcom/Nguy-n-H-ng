@@ -39,4 +39,28 @@
   .no-print {
     display: none !important;
   }
+
+  body.printing-voucher * {
+    visibility: hidden;
+  }
+
+  body.printing-voucher .voucher-print-area,
+  body.printing-voucher .voucher-print-area * {
+    visibility: visible !important;
+  }
+
+  body.printing-voucher .voucher-print-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 16px !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
 }

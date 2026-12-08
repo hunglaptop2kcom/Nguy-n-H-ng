@@ -21,12 +21,16 @@ interface LoyalTechniciansViewProps {
   onNavigate: (tab: NavTab) => void;
 }
 
-const LOYAL_TIERS: CustomerTier[] = ['vip', 'technician', 'agency', 'potential'];
+const LOYAL_TIERS: CustomerTier[] = ['vip', 'loyal', 'technician', 'agency', 'potential'];
 
 const TIER_META: Record<CustomerTier, { label: string; tone: string }> = {
   vip: {
-    label: 'VIP / Thân thiết',
+    label: 'Khách VIP',
     tone: 'text-amber-400 border-amber-500/40 bg-amber-500/15',
+  },
+  loyal: {
+    label: 'Thân thiết',
+    tone: 'text-rose-400 border-rose-500/40 bg-rose-500/15',
   },
   technician: {
     label: 'Thợ quen / Kỹ thuật',
@@ -80,7 +84,7 @@ export const LoyalTechniciansView: React.FC<LoyalTechniciansViewProps> = ({ onNa
   );
 
   const vipList = loyalAndTechCustomers.filter(
-    (c) => c.tier === 'vip' || c.tier === 'potential'
+    (c) => c.tier === 'vip' || c.tier === 'loyal' || c.tier === 'potential'
   );
   const techList = loyalAndTechCustomers.filter(
     (c) => c.tier === 'technician' || c.tier === 'agency'
@@ -102,7 +106,7 @@ export const LoyalTechniciansView: React.FC<LoyalTechniciansViewProps> = ({ onNa
       if (segment === 'technicians' && c.tier !== 'technician' && c.tier !== 'agency') {
         return false;
       }
-      if (segment === 'loyal' && c.tier !== 'vip' && c.tier !== 'potential') {
+      if (segment === 'loyal' && c.tier !== 'vip' && c.tier !== 'loyal' && c.tier !== 'potential') {
         return false;
       }
       if (q) {
@@ -442,7 +446,8 @@ export const LoyalTechniciansView: React.FC<LoyalTechniciansViewProps> = ({ onNa
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
               >
                 <option value="technician">Thợ quen / Kỹ thuật</option>
-                <option value="vip">Khách hàng thân thiết (VIP)</option>
+                <option value="loyal">Khách thân thiết</option>
+                <option value="vip">Khách VIP</option>
                 <option value="agency">Đại lý / Cửa hàng sỉ</option>
                 <option value="potential">Khách tiềm năng</option>
               </select>

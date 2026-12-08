@@ -17,7 +17,8 @@ import { Modal } from '../common/Modal';
 
 const TIER_LABELS: Record<CustomerTier, { label: string; tone: string }> = {
   potential: { label: 'Tiềm năng / Cố vấn', tone: 'text-indigo-400 border-indigo-500/40 bg-indigo-500/15' },
-  vip: { label: 'VIP / Thân thiết', tone: 'text-amber-400 border-amber-500/40 bg-amber-500/15' },
+  vip: { label: 'Khách VIP', tone: 'text-amber-400 border-amber-500/40 bg-amber-500/15' },
+  loyal: { label: 'Thân thiết', tone: 'text-rose-400 border-rose-500/40 bg-rose-500/15' },
   technician: { label: 'Thợ quen / Sỉ', tone: 'text-sky-400 border-sky-500/40 bg-sky-500/15' },
   agency: { label: 'Đại lý', tone: 'text-purple-400 border-purple-500/40 bg-purple-500/15' },
   retail: { label: 'Khách lẻ', tone: 'text-emerald-400 border-emerald-500/40 bg-emerald-500/15' },
@@ -116,7 +117,7 @@ export const CustomersView: React.FC = () => {
           Khách hàng
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          Theo dõi &amp; phân tích khách hàng theo kỳ · Tra cứu công nợ, lịch sử mua hàng &amp; sửa chữa 360°
+          Tự động đồng bộ từ Kèo Chat, Sửa chữa &amp; POS · Tự động nâng hạng thẻ Thân thiết (≥ 2 lần giao dịch/sửa) và VIP (≥ 4 lần hoặc chi tiêu ≥ 10 triệu).
         </p>
       </div>
 

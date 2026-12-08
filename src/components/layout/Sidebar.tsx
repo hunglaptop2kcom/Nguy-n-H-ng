@@ -27,6 +27,10 @@ import {
   Crown,
   MessageSquare,
   Wifi,
+  Calendar,
+  Printer,
+  Camera,
+  QrCode,
 } from 'lucide-react';
 import { NavTab } from '../../types/erp';
 import { useErpStore } from '../../store/useErpStore';
@@ -70,7 +74,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     (r) => r.isWarrantyClaim && r.outcome === 'active'
   ).length;
   const loyalTechCount = state.customers.filter((c) =>
-    ['vip', 'technician', 'agency', 'potential'].includes(c.tier)
+    ['vip', 'loyal', 'technician', 'agency', 'potential'].includes(c.tier)
   ).length;
   const openChatJobsCount = state.chatMessages.filter(
     (m) => m.type === 'job' && m.job?.status === 'open'
@@ -99,6 +103,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'inbound', label: 'Nhập hàng', icon: PackagePlus },
         { id: 'laptop-inventory', label: 'Kho Laptop', icon: Laptop },
         { id: 'pc-inventory', label: 'Kho Máy tính PC', icon: Monitor },
+        { id: 'printer-inventory', label: 'Kho Máy in', icon: Printer },
+        { id: 'camera-inventory', label: 'Kho Camera', icon: Camera },
         { id: 'pos', label: 'Bán Phụ Kiện (POS)', icon: ShoppingCart },
         {
           id: 'parts-inventory',
@@ -153,6 +159,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         { id: 'defective-liquidation', label: 'Máy lỗi & Thanh lý', icon: AlertTriangle },
         { id: 'repair-expenses', label: 'Chi phí sửa chữa', icon: Receipt },
+        { id: 'qr-center', label: 'Trung tâm Mã QR', icon: QrCode },
       ],
     },
     {
@@ -176,6 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           badge: onlineDevicesCount || undefined,
           badgeTone: 'cyan',
         },
+        { id: 'workspace-hub', label: 'Google Sheets & Lịch', icon: Calendar },
         { id: 'system-admin', label: 'Quản trị & Sao lưu', icon: ShieldCheck },
       ],
     },

@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Check, Cpu, Laptop, Monitor, Search, Sliders } from 'lucide-react';
+import { BookOpen, Camera, Check, Cpu, Laptop, Monitor, Printer, Search, Sliders } from 'lucide-react';
 import {
+  CAMERA_SPEC_CHIPS,
   getEffectiveHardwarePresets,
   HardwareQuickPreset,
+  PRINTER_SPEC_CHIPS,
   SPEC_BUILDER_CHIPS,
 } from '../../data/hardwarePresets';
 import { useErpStore } from '../../store/useErpStore';
@@ -16,6 +18,13 @@ interface QuickSpecPickerProps {
   onApplyPreset: (preset: HardwareQuickPreset) => void;
   onChangeSpecs: (nextSpecs: string) => void;
 }
+
+const KIND_LABELS: Record<DeviceKind, string> = {
+  laptop: 'Laptop',
+  pc: 'Máy tính PC',
+  printer: 'Máy in',
+  camera: 'Camera an ninh',
+};
 
 export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
   kind,
@@ -73,6 +82,48 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
     }
   };
 
+  const slotLabels =
+    kind === 'printer'
+      ? {
+          s1: '1. Công nghệ in',
+          s2: '2. Khổ giấy & Kết nối',
+          s3: '3. Mã hộp mực / Vật tư',
+          s4: '4. Tốc độ & Tính năng',
+          card1: 'Loại:',
+          card2: 'Kết nối:',
+          card3: 'Mực:',
+          card4: 'Tốc độ:',
+          chips: PRINTER_SPEC_CHIPS,
+        }
+      : kind === 'camera'
+      ? {
+          s1: '1. Độ phân giải cảm biến',
+          s2: '2. Kết nối & Vị trí lắp',
+          s3: '3. Phương thức lưu trữ',
+          s4: '4. Tính năng thông minh / Hồng ngoại',
+          card1: 'Độ nét:',
+          card2: 'Loại:',
+          card3: 'Lưu trữ:',
+          card4: 'Tính năng:',
+          chips: CAMERA_SPEC_CHIPS,
+        }
+      : {
+          s1: '1. Bộ vi xử lý (CPU)',
+          s2: '2. Bộ nhớ RAM',
+          s3: '3. Ổ cứng lưu trữ (SSD)',
+          s4: '4. Màn hình / Card đồ hoạ (GPU)',
+          card1: 'CPU:',
+          card2: 'RAM:',
+          card3: 'SSD:',
+          card4: kind === 'laptop' ? 'Màn/GPU:' : 'GPU/Nguồn:',
+          chips: {
+            cpu: SPEC_BUILDER_CHIPS.cpu,
+            ram: SPEC_BUILDER_CHIPS.ram,
+            storage: SPEC_BUILDER_CHIPS.ssd,
+            extra: SPEC_BUILDER_CHIPS.displayOrGpu,
+          },
+        };
+
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0e1523] p-3.5 space-y-3 text-xs">
       {/* Top Bar of Catalog Configurator */}
@@ -80,11 +131,15 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
         <div className="flex items-center gap-2">
           {kind === 'laptop' ? (
             <Laptop className="h-4 w-4 text-amber-400 shrink-0" />
-          ) : (
+          ) : kind === 'pc' ? (
             <Monitor className="h-4 w-4 text-sky-400 shrink-0" />
+          ) : kind === 'printer' ? (
+            <Printer className="h-4 w-4 text-emerald-400 shrink-0" />
+          ) : (
+            <Camera className="h-4 w-4 text-indigo-400 shrink-0" />
           )}
           <span className="font-semibold text-slate-900 dark:text-white">
-            Catalog Cấu hình {kind === 'laptop' ? 'Laptop' : 'Máy tính PC'}
+            Catalog Cấu hình {KIND_LABELS[kind]}
           </span>
         </div>
 
@@ -112,7 +167,7 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
               }`}
             >
               <Sliders className="h-3 w-3" />
-              <span>Ghép linh kiện</span>
+              <span>Ghép thông số</span>
             </button>
           </div>
 
@@ -163,7 +218,7 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
                 type="text"
                 value={catalogSearch}
                 onChange={(e) => setCatalogSearch(e.target.value)}
-                placeholder="Tìm CPU, model..."
+                placeholder="Tìm model, thông số..."
                 className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] pl-7 pr-2.5 py-1 text-[11px] w-44 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -212,18 +267,16 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
 
                     <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-300">
                       <div className="truncate">
-                        <span className="text-slate-400">CPU:</span> {item.cpu}
+                        <span className="text-slate-400">{slotLabels.card1}</span> {item.cpu}
                       </div>
                       <div className="truncate">
-                        <span className="text-slate-400">RAM:</span> {item.ram}
+                        <span className="text-slate-400">{slotLabels.card2}</span> {item.ram}
                       </div>
                       <div className="truncate">
-                        <span className="text-slate-400">SSD:</span> {item.storage}
+                        <span className="text-slate-400">{slotLabels.card3}</span> {item.storage}
                       </div>
                       <div className="truncate">
-                        <span className="text-slate-400">
-                          {kind === 'laptop' ? 'Màn/GPU:' : 'GPU/Nguồn:'}
-                        </span>{' '}
+                        <span className="text-slate-400">{slotLabels.card4}</span>{' '}
                         {item.gpuOrScreen}
                       </div>
                     </div>
@@ -247,16 +300,16 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
         <div className="space-y-2 pt-1">
           <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
             <Cpu className="h-3.5 w-3.5 text-sky-400" />
-            <span>Chọn từng linh kiện trong danh mục Catalog để tự ghép cấu hình:</span>
+            <span>Chọn từng thông số Catalog để tự ghép cấu hình {KIND_LABELS[kind]}:</span>
           </div>
 
           <div className="grid grid-cols-1 gap-2">
             <div>
               <div className="text-[10px] font-semibold text-slate-400 mb-1">
-                1. Bộ vi xử lý (CPU)
+                {slotLabels.s1}
               </div>
               <div className="flex flex-wrap gap-1">
-                {SPEC_BUILDER_CHIPS.cpu.map((item) => (
+                {slotLabels.chips.cpu.map((item) => (
                   <button
                     key={item}
                     type="button"
@@ -280,10 +333,10 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <div className="text-[10px] font-semibold text-slate-400 mb-1">
-                  2. Bộ nhớ RAM
+                  {slotLabels.s2}
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {SPEC_BUILDER_CHIPS.ram.map((item) => (
+                  {slotLabels.chips.ram.map((item) => (
                     <button
                       key={item}
                       type="button"
@@ -306,10 +359,10 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
 
               <div>
                 <div className="text-[10px] font-semibold text-slate-400 mb-1">
-                  3. Ổ cứng lưu trữ (SSD)
+                  {slotLabels.s3}
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {SPEC_BUILDER_CHIPS.ssd.map((item) => (
+                  {slotLabels.chips.storage.map((item) => (
                     <button
                       key={item}
                       type="button"
@@ -333,10 +386,10 @@ export const QuickSpecPicker: React.FC<QuickSpecPickerProps> = ({
 
             <div>
               <div className="text-[10px] font-semibold text-slate-400 mb-1">
-                4. Màn hình / Card đồ hoạ (GPU)
+                {slotLabels.s4}
               </div>
               <div className="flex flex-wrap gap-1">
-                {SPEC_BUILDER_CHIPS.displayOrGpu.map((item) => (
+                {slotLabels.chips.extra.map((item) => (
                   <button
                     key={item}
                     type="button"

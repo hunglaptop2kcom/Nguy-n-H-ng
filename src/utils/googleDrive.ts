@@ -1,22 +1,12 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, googleProvider, WORKSPACE_SCOPES } from '../lib/firebase';
 
-export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
-
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
-
-const provider = new GoogleAuthProvider();
-for (const scope of DRIVE_SCOPES) {
-  provider.addScope(scope);
-}
+export const DRIVE_SCOPES = WORKSPACE_SCOPES;
 
 let isSigningIn = false;
 // Keep OAuth access token strictly in memory (never in localStorage/sessionStorage)
@@ -55,10 +45,10 @@ export async function googleDriveSignIn(): Promise<{
 } | null> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Không lấy được quyền truy cập Google Drive');
+      throw new Error('Không lấy được quyền truy cập Google Workspace');
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
@@ -67,9 +57,13 @@ export async function googleDriveSignIn(): Promise<{
   }
 }
 
+export const googleWorkspaceSignIn = googleDriveSignIn;
+
 export function getDriveAccessToken(): string | null {
   return cachedAccessToken;
 }
+
+export const getWorkspaceAccessToken = getDriveAccessToken;
 
 export function getCurrentDriveUser(): User | null {
   return auth.currentUser;
@@ -94,6 +88,27 @@ export async function listDriveBackups(accessToken: string): Promise<DriveBackup
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Google Drive trả về lỗi (${res.status}): ${errText}`);
+  }
+  const data = (await res.json()) as { files?: DriveBackupFile[] };
+  return data.files || [];
+}
+
+export async function listDriveSpreadsheets(
+  accessToken: string
+): Promise<DriveBackupFile[]> {
+  const q = encodeURIComponent(
+    "mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+  );
+  const fields = encodeURIComponent('files(id,name,modifiedTime,webViewLink)');
+  const orderBy = encodeURIComponent('modifiedTime desc');
+  const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=${orderBy}&pageSize=25`;
+
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Không tải được danh sách Google Sheets (${res.status}): ${errText}`);
   }
   const data = (await res.json()) as { files?: DriveBackupFile[] };
   return data.files || [];

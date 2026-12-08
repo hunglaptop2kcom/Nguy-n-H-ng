@@ -26,19 +26,28 @@ import {
   Unplug,
   ExternalLink,
   KeyRound,
+  CalendarCheck,
+  LogIn,
+  LogOut,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
+  AttendanceRecord,
   JobLocationType,
   NavTab,
   StaffMember,
   StaffWorkStatus,
 } from '../../types/erp';
-import { useErpStore } from '../../store/useErpStore';
+import { getLocalTodayKey, useErpStore } from '../../store/useErpStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { authFetch } from '../../utils/authSession';
 import { hasPermission } from '../../utils/permissions';
 import { StaffAccountsPermissionsTab } from './StaffAccountsPermissionsTab';
 import { formatDateTime, formatVnd } from '../../utils/format';
+import {
+  exportAttendanceMonthlyXlsx,
+  MonthlyAttendanceExportRow,
+} from '../../utils/voucherExport';
 import { formatCountdownMs } from './TeamChatView';
 import {
   buildDailyTelegramReport,
@@ -65,7 +74,7 @@ interface StaffManagementViewProps {
   onNavigate: (tab: NavTab) => void;
 }
 
-type StaffTab = 'status' | 'commission' | 'telegram' | 'accounts';
+type StaffTab = 'status' | 'attendance' | 'commission' | 'telegram' | 'accounts';
 
 interface TelegramServerStatus {
   connected: boolean;
@@ -122,6 +131,9 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
     releaseOrReopenChatJob,
     extendChatJobDeadline,
     updateJobCommission,
+    checkInStaffAttendance,
+    checkOutStaffAttendance,
+    updateAttendanceRecord,
     sendTelegramReport,
     updateSettings,
     notify,
@@ -135,6 +147,23 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [workStatusFilter, setWorkStatusFilter] = useState<'ALL' | StaffWorkStatus>('ALL');
   const [addOpen, setAddOpen] = useState(false);
+
+  // Attendance & Working Hours State
+  const [attendanceMonth, setAttendanceMonth] = useState<string>(getCurrentMonthInput());
+  const [shiftStartInput, setShiftStartInput] = useState<string>(
+    state.settings.workShiftStart || '08:00'
+  );
+  const [shiftEndInput, setShiftEndInput] = useState<string>(
+    state.settings.workShiftEnd || '17:30'
+  );
+  const [requireCheckInInput, setRequireCheckInInput] = useState<boolean>(
+    state.settings.requireCheckInForJobs !== false
+  );
+  const [editingAttendance, setEditingAttendance] = useState<AttendanceRecord | null>(null);
+  const [editAttNote, setEditAttNote] = useState('');
+  const [editAttHours, setEditAttHours] = useState(8);
+  const [editAttOvertime, setEditAttOvertime] = useState(0);
+  const [editAttLateMin, setEditAttLateMin] = useState(0);
 
   // Quick note edits per staff card
   const [statusNotesDraft, setStatusNotesDraft] = useState<Record<string, string>>({});
@@ -682,6 +711,18 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
           >
             <Users className="h-3.5 w-3.5" />
             <span>Trạng thái NV &amp; Giám sát Kèo 1h</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('attendance')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'attendance'
+                ? 'bg-amber-500 text-slate-950'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <CalendarCheck className="h-3.5 w-3.5" />
+            <span>Chấm công &amp; Bảng tháng</span>
           </button>
           <button
             type="button"
@@ -2375,6 +2416,543 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* TAB 2: ATTENDANCE & WORKING HOURS (CHECK-IN / CHECK-OUT EOD + MONTHLY PAYROLL TABLE) */}
+      {activeTab === 'attendance' && (() => {
+        const todayKey = getLocalTodayKey(new Date(nowMs));
+        const allRecords = state.attendanceRecords || [];
+        const todayRecords = allRecords.filter((r) => r.date === todayKey);
+        const actorTodayRecord = todayRecords.find((r) => r.staffName === activeActor);
+
+        const monthRecords = allRecords.filter((r) =>
+          attendanceMonth ? r.date.startsWith(attendanceMonth) : true
+        );
+
+        const monthlyRows: MonthlyAttendanceExportRow[] = state.staff.map((s) => {
+          const staffRecs = monthRecords.filter((r) => r.staffName === s.name);
+          const monthJobs = completedJobMessages.filter((m) => {
+            const j = m.job!;
+            if (j.claimedBy !== s.name) return false;
+            const d = new Date(j.completedAt || j.claimedAt || m.createdAt);
+            const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            return !attendanceMonth || mk === attendanceMonth;
+          });
+          const monthRepairs = state.repairs.filter((rep) => {
+            if (rep.outcome !== 'completed' || rep.technician !== s.name) return false;
+            const d = new Date(rep.updatedAt || rep.createdAt);
+            const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            return !attendanceMonth || mk === attendanceMonth;
+          });
+          const monthComm = monthJobs.reduce(
+            (sum, m) => sum + getEffectiveJobCommission(m.job!, state.settings, s).amount,
+            0
+          );
+
+          return {
+            staffName: s.name,
+            staffRole: s.role,
+            daysWorked: staffRecs.length,
+            lateDays: staffRecs.filter((r) => (r.lateMinutes || 0) > 0).length,
+            totalLateMinutes: staffRecs.reduce((sum, r) => sum + (r.lateMinutes || 0), 0),
+            totalHours: staffRecs.reduce((sum, r) => sum + (r.workMinutes || 0) / 60, 0),
+            overtimeHours: staffRecs.reduce((sum, r) => sum + (r.overtimeMinutes || 0) / 60, 0),
+            jobsCompleted: monthJobs.length,
+            repairsCompleted: monthRepairs.length,
+            totalCommission: monthComm,
+          };
+        });
+
+        return (
+          <div className="space-y-5">
+            {/* Personal Check-In / Check-Out & Shift Rules */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-4 space-y-3 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <CalendarCheck className="h-4 w-4 text-emerald-400" />
+                      <span>Chấm công ngày mới &amp; Chốt ca cuối ngày ({todayKey})</span>
+                    </h2>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Nhân viên phải bấm Chấm công ngày mới mới được nhận kèo; cuối ngày bấm Chốt ca để tổng kết gửi Telegram cho Sếp
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] text-slate-400">Tài khoản hiện tại</div>
+                      <div className="text-sm font-bold text-amber-400">{activeActor}</div>
+                    </div>
+                    <span
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                        actorTodayRecord?.status === 'working'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                          : actorTodayRecord?.status === 'checked_out'
+                          ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                          : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                      }`}
+                    >
+                      {actorTodayRecord?.status === 'working'
+                        ? `Đang làm việc (Vào ${new Date(actorTodayRecord.checkInAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })})`
+                        : actorTodayRecord?.status === 'checked_out'
+                        ? `Đã chốt ca (${((actorTodayRecord.workMinutes || 0) / 60).toFixed(1)}h)`
+                        : 'Chưa chấm công hôm nay'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => checkInStaffAttendance(activeActor)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-500"
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                      <span>
+                        {actorTodayRecord?.status === 'working'
+                          ? 'Đã chấm công đầu ngày ✓'
+                          : 'Bấm Chấm công Ngày Mới'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => checkOutStaffAttendance(activeActor)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 font-semibold text-slate-950 hover:bg-amber-400"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Chấm công Cuối ngày &amp; Gửi Telegram Sếp</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Working Shift Config */}
+              <div className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Clock className="h-4 w-4 text-sky-400" />
+                      <span>Cấu hình Giờ làm việc &amp; Điều kiện nhận kèo</span>
+                    </h2>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Dùng để tính số phút đi trễ, giờ công chuẩn và giờ tăng ca cuối ngày
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Giờ bắt đầu ca (Check-in chuẩn)
+                    </label>
+                    <input
+                      type="time"
+                      value={shiftStartInput}
+                      onChange={(e) => setShiftStartInput(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Giờ tan ca (Check-out chuẩn)
+                    </label>
+                    <input
+                      type="time"
+                      value={shiftEndInput}
+                      onChange={(e) => setShiftEndInput(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] px-3 py-2 font-mono"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requireCheckInInput}
+                    onChange={(e) => setRequireCheckInInput(e.target.checked)}
+                    className="accent-amber-500"
+                  />
+                  <span className="font-medium">
+                    Bắt buộc nhân viên bấm Chấm công ngày mới trước khi nhận kèo
+                  </span>
+                </label>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        workShiftStart: shiftStartInput,
+                        workShiftEnd: shiftEndInput,
+                        requireCheckInForJobs: requireCheckInInput,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 font-semibold text-slate-950 hover:bg-amber-400"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Lưu giờ làm việc</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Today's Attendance Board for All Active Staff */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Điểm danh Hôm nay ({todayKey}) — {todayRecords.length} / {activeStaff.length} nhân sự đã chấm công
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  Ca làm việc quy định: {state.settings.workShiftStart || '08:00'} – {state.settings.workShiftEnd || '17:30'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {activeStaff.map((s) => {
+                  const rec = todayRecords.find((r) => r.staffName === s.name);
+                  return (
+                    <div
+                      key={`today-att-${s.id}`}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-white">{s.name}</div>
+                          <div className="text-[10px] text-slate-400">{s.role}</div>
+                        </div>
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                            rec?.status === 'working'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : rec?.status === 'checked_out'
+                              ? 'bg-sky-500/15 text-sky-300'
+                              : 'bg-rose-500/15 text-rose-300'
+                          }`}
+                        >
+                          {rec?.status === 'working'
+                            ? 'Đang làm việc'
+                            : rec?.status === 'checked_out'
+                            ? 'Đã chốt ca'
+                            : 'Chưa vào ca'}
+                        </span>
+                      </div>
+
+                      {rec ? (
+                        <div className="text-[11px] text-slate-300 space-y-0.5 font-mono">
+                          <div>
+                            Vào ca:{' '}
+                            <strong>
+                              {new Date(rec.checkInAt).toLocaleTimeString('vi-VN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </strong>
+                            {(rec.lateMinutes || 0) > 0 && (
+                              <span className="ml-1.5 text-amber-400">(Trễ {rec.lateMinutes}p)</span>
+                            )}
+                          </div>
+                          {rec.checkOutAt && (
+                            <div>
+                              Tan ca:{' '}
+                              <strong>
+                                {new Date(rec.checkOutAt).toLocaleTimeString('vi-VN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </strong>{' '}
+                              · {((rec.workMinutes || 0) / 60).toFixed(1)}h (TC{' '}
+                              {((rec.overtimeMinutes || 0) / 60).toFixed(1)}h)
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-500 italic">
+                          Chưa có dữ liệu vào ca hôm nay
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-1.5 pt-1">
+                        {rec?.status !== 'working' && (
+                          <button
+                            type="button"
+                            onClick={() => checkInStaffAttendance(s.name)}
+                            className="flex-1 rounded-lg bg-emerald-600/90 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                          >
+                            Chấm công vào
+                          </button>
+                        )}
+                        {rec?.status === 'working' && (
+                          <button
+                            type="button"
+                            onClick={() => checkOutStaffAttendance(s.name)}
+                            className="flex-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+                          >
+                            Chốt ca &amp; Báo Tele
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Boss Monthly Payroll & Attendance Summary Table */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Bảng Tổng hợp Tính Công theo Tháng cho Sếp ({attendanceMonth})
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Tổng hợp ngày công, buổi đi trễ, tổng giờ làm, giờ tăng ca, số kèo &amp; hoa hồng cả tháng
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="month"
+                    value={attendanceMonth}
+                    onChange={(e) => setAttendanceMonth(e.target.value)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportAttendanceMonthlyXlsx(attendanceMonth, monthlyRows, state.settings);
+                      notify(`Đã xuất Excel Bảng công tháng ${attendanceMonth}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1.5 font-semibold text-emerald-400 hover:bg-emerald-500/20"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    <span>Xuất Excel Bảng công</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-400 bg-slate-50/70 dark:bg-[#0e1523]">
+                      <th className="py-2.5 px-3">NHÂN VIÊN</th>
+                      <th className="py-2.5 px-3 text-right">NGÀY CÔNG</th>
+                      <th className="py-2.5 px-3 text-right">BUỔI TRỄ</th>
+                      <th className="py-2.5 px-3 text-right">PHÚT TRỄ</th>
+                      <th className="py-2.5 px-3 text-right">TỔNG GIỜ LÀM</th>
+                      <th className="py-2.5 px-3 text-right">TĂNG CA</th>
+                      <th className="py-2.5 px-3 text-right">KÈO XONG</th>
+                      <th className="py-2.5 px-3 text-right">PHIẾU SỬA</th>
+                      <th className="py-2.5 px-3 text-right">HOA HỒNG THÁNG</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+                    {monthlyRows.map((row) => (
+                      <tr key={row.staffName} className="hover:bg-slate-50 dark:hover:bg-slate-800/35">
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {row.staffName}
+                          </div>
+                          <div className="text-[10px] text-slate-400">{row.staffRole}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400 tabular-nums">
+                          {row.daysWorked}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-400">
+                          {row.lateDays}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400">
+                          {row.totalLateMinutes}p
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
+                          {row.totalHours.toFixed(1)}h
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-sky-400">
+                          {row.overtimeHours.toFixed(1)}h
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {row.jobsCompleted}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {row.repairsCompleted}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-400 tabular-nums">
+                          {formatVnd(row.totalCommission)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Daily Attendance Log */}
+              {monthRecords.length > 0 && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-bold text-slate-300">
+                    Chi tiết Nhật ký Chấm công tháng {attendanceMonth} ({monthRecords.length} lượt)
+                  </div>
+                  <div className="overflow-x-auto max-h-[280px]">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-400">
+                          <th className="py-2 px-2.5">NGÀY</th>
+                          <th className="py-2 px-2.5">NHÂN VIÊN</th>
+                          <th className="py-2 px-2.5">VÀO CA</th>
+                          <th className="py-2 px-2.5">TAN CA</th>
+                          <th className="py-2 px-2.5 text-right">GIỜ LÀM</th>
+                          <th className="py-2 px-2.5 text-right">TĂNG CA</th>
+                          <th className="py-2 px-2.5 text-right">TRỄ</th>
+                          <th className="py-2 px-2.5">GHI CHÚ</th>
+                          <th className="py-2 px-2.5 text-right">SỬA</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
+                        {monthRecords.map((rec) => (
+                          <tr key={rec.id}>
+                            <td className="py-2 px-2.5 font-mono">{rec.date}</td>
+                            <td className="py-2 px-2.5 font-semibold">{rec.staffName}</td>
+                            <td className="py-2 px-2.5 font-mono">
+                              {new Date(rec.checkInAt).toLocaleTimeString('vi-VN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </td>
+                            <td className="py-2 px-2.5 font-mono">
+                              {rec.checkOutAt
+                                ? new Date(rec.checkOutAt).toLocaleTimeString('vi-VN', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : 'Đang làm'}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono">
+                              {((rec.workMinutes || 0) / 60).toFixed(1)}h
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono text-sky-400">
+                              {((rec.overtimeMinutes || 0) / 60).toFixed(1)}h
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono text-amber-400">
+                              {(rec.lateMinutes || 0) > 0 ? `${rec.lateMinutes}p` : '—'}
+                            </td>
+                            <td className="py-2 px-2.5 text-slate-400 max-w-[180px] truncate">
+                              {rec.note || '—'}
+                            </td>
+                            <td className="py-2 px-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAttendance(rec);
+                                  setEditAttHours(
+                                    Math.round(((rec.workMinutes || 0) / 60) * 10) / 10
+                                  );
+                                  setEditAttOvertime(
+                                    Math.round(((rec.overtimeMinutes || 0) / 60) * 10) / 10
+                                  );
+                                  setEditAttLateMin(rec.lateMinutes || 0);
+                                  setEditAttNote(rec.note || '');
+                                }}
+                                className="rounded border border-slate-700 px-2 py-0.5 text-[10px] hover:border-amber-400"
+                              >
+                                Sửa công
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Edit Attendance Modal */}
+            <Modal
+              open={!!editingAttendance}
+              onClose={() => setEditingAttendance(null)}
+              title={
+                editingAttendance
+                  ? `Điều chỉnh công — ${editingAttendance.staffName} (${editingAttendance.date})`
+                  : ''
+              }
+              maxWidth="md"
+            >
+              {editingAttendance && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    updateAttendanceRecord(editingAttendance.id, {
+                      workMinutes: Math.max(0, Math.round(editAttHours * 60)),
+                      overtimeMinutes: Math.max(0, Math.round(editAttOvertime * 60)),
+                      lateMinutes: Math.max(0, Math.round(editAttLateMin)),
+                      note: editAttNote,
+                    });
+                    setEditingAttendance(null);
+                  }}
+                  className="space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-slate-400 mb-1">Tổng giờ làm</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        value={editAttHours}
+                        onChange={(e) => setEditAttHours(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Giờ tăng ca</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        value={editAttOvertime}
+                        onChange={(e) => setEditAttOvertime(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Phút đi trễ</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editAttLateMin}
+                        onChange={(e) => setEditAttLateMin(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Ghi chú của Sếp</label>
+                    <input
+                      type="text"
+                      value={editAttNote}
+                      onChange={(e) => setEditAttNote(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingAttendance(null)}
+                      className="rounded-lg border border-slate-700 px-3.5 py-2"
+                    >
+                      Huỷ
+                    </button>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950"
+                    >
+                      Lưu điều chỉnh
+                    </button>
+                  </div>
+                </form>
+              )}
+            </Modal>
+          </div>
+        );
+      })()}
 
       {/* TAB 4: EMPLOYEE LOGIN ACCOUNTS & CUSTOM PERMISSIONS */}
       {activeTab === 'accounts' && canManageAccounts && (
