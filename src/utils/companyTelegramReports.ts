@@ -25,7 +25,7 @@ export const TELEGRAM_BOT_COMMANDS: TelegramBotCommandMeta[] = [
     command: 'tongquan',
     description: 'Báo cáo tình trạng toàn bộ công ty',
     stageLabel: 'Toàn bộ Công ty',
-    usageHint: 'Nhân sự, Kèo 1h, Sửa chữa, Bảo hành, Kho & Doanh thu',
+    usageHint: 'Nhân sự, Kèo 1h, Sửa chữa, Chờ LK, Bảo hành, Kho & Doanh thu',
   },
   {
     command: 'nhansu',
@@ -41,9 +41,21 @@ export const TELEGRAM_BOT_COMMANDS: TelegramBotCommandMeta[] = [
   },
   {
     command: 'suachua',
-    description: 'Tình trạng sửa chữa 6 bước & máy lưu kho',
+    description: 'Tình trạng sửa chữa 6 bước, Chờ linh kiện & lưu kho',
     stageLabel: 'Sửa chữa 6 bước',
-    usageHint: 'Số lượng từng bước B1–B6, phiếu đang xử lý & máy tồn lâu',
+    usageHint: 'Số lượng từng bước B1–B6, Chờ LK, phiếu đang sửa & lưu lâu',
+  },
+  {
+    command: 'cholk',
+    description: 'Danh sách máy đang Chờ linh kiện & mã linh kiện thiếu',
+    stageLabel: 'Khâu Chờ linh kiện',
+    usageHint: 'Phiếu đang đợi hàng, tên linh kiện cần đặt & tồn kho thấp',
+  },
+  {
+    command: 'suanhanh',
+    description: 'Sửa chữa nhanh & khách sửa tận nơi chờ nhận máy về',
+    stageLabel: 'Sửa nhanh / Tận nơi',
+    usageHint: 'Khách tận nơi đang xử lý & phiếu đã nhận về quy trình',
   },
   {
     command: 'baohanh',
@@ -58,16 +70,58 @@ export const TELEGRAM_BOT_COMMANDS: TelegramBotCommandMeta[] = [
     usageHint: 'Tồn Laptop, PC, máy lỗi thanh lý & cảnh báo hết linh kiện',
   },
   {
+    command: 'laptop',
+    description: 'Chi tiết kho Laptop sẵn bán, giữ cọc & máy lỗi',
+    stageLabel: 'Kho Laptop',
+    usageHint: 'Danh sách Laptop theo dòng máy, giá vốn & giá niêm yết',
+  },
+  {
+    command: 'pc',
+    description: 'Chi tiết kho PC lắp ráp & linh kiện cấu hình',
+    stageLabel: 'Kho PC Lắp ráp',
+    usageHint: 'Danh sách bộ PC lắp sẵn, giữ cọc & cấu hình nổi bật',
+  },
+  {
     command: 'doanhthu',
     description: 'Doanh thu, chi phí & hoa hồng hôm nay và tháng này',
     stageLabel: 'Doanh thu & Tài chính',
     usageHint: 'Thu sửa chữa, bán máy/POS, chi phí & hoa hồng nhân viên',
   },
   {
+    command: 'hoahong',
+    description: 'Bảng chi tiết hoa hồng từng nhân viên (cố định & nhập tay)',
+    stageLabel: 'Hoa hồng Nhân viên',
+    usageHint: 'Tổng hợp số kèo tại tiệm/ngoài và tiền hoa hồng tháng này',
+  },
+  {
+    command: 'khachhang',
+    description: 'Khách hàng VIP, thợ thân thiết & công nợ chưa thu',
+    stageLabel: 'Khách hàng & Công nợ',
+    usageHint: 'Tổng khách, công nợ phải thu & top khách còn dư nợ',
+  },
+  {
+    command: 'donhang',
+    description: 'Đơn bán hàng POS / Máy & phiếu nhập kho gần đây',
+    stageLabel: 'Đơn hàng & Nhập kho',
+    usageHint: 'Đơn bán mới nhất hôm nay/tháng và lịch sử nhập hàng',
+  },
+  {
+    command: 'nhatky',
+    description: 'Xem 10 thao tác gần nhất trên toàn hệ thống',
+    stageLabel: 'Nhật ký Hoạt động',
+    usageHint: 'Ai vừa thao tác nhận máy, đổi bước, thanh toán, nhận kèo',
+  },
+  {
     command: 'nghitrua',
     description: 'Kiểm tra trạng thái nghỉ trưa cả công ty off',
     stageLabel: 'Nghỉ trưa Công ty',
     usageHint: 'Lịch nghỉ trưa, trạng thái khóa tự động chia kèo',
+  },
+  {
+    command: 'tracuu',
+    description: 'Tra cứu nhanh mã phiếu, SĐT, IMEI hoặc tên khách/máy',
+    stageLabel: 'Tra cứu Nhanh',
+    usageHint: 'Gõ: /tracuu <mã phiếu / SĐT / Serial / tên máy hoặc LK>',
   },
   {
     command: 'help',
@@ -80,10 +134,10 @@ export const TELEGRAM_BOT_COMMANDS: TelegramBotCommandMeta[] = [
 const REPAIR_STEP_LABELS: Record<number, string> = {
   1: 'B1. Tiếp nhận',
   2: 'B2. KT & Báo giá',
-  3: 'B3. Chờ linh kiện',
-  4: 'B4. Đang sửa',
-  5: 'B5. QC Test 11 mục',
-  6: 'B6. Chờ giao / Thu tiền',
+  3: 'B3. Đang sửa',
+  4: 'B4. QC Test 11 mục',
+  5: 'B5. Bàn giao & BH',
+  6: 'B6. CSKH sau bán',
 };
 
 const WARRANTY_STEP_LABELS: Record<number, string> = {
@@ -197,6 +251,10 @@ export function buildFullCompanyTelegramReport(
   const standardActiveRepairs = repairs.filter(
     (r) => r.outcome === 'active' && !r.isWarrantyClaim
   );
+  const waitingPartsRepairs = standardActiveRepairs.filter((r) => Boolean(r.waitingForParts));
+  const onsiteQuickRepairs = standardActiveRepairs.filter(
+    (r) => r.repairMode === 'quick' || r.serviceType === 'onsite'
+  );
   const storageLongRepairs = standardActiveRepairs.filter(
     (r) => countDaysOld(r.createdAt, nowMs) >= 7
   );
@@ -253,7 +311,7 @@ export function buildFullCompanyTelegramReport(
 
   const stepSummary = ([1, 2, 3, 4, 5, 6] as const)
     .map((step) => {
-      const cnt = standardActiveRepairs.filter((r) => r.step === step).length;
+      const cnt = standardActiveRepairs.filter((r) => !r.waitingForParts && r.step === step).length;
       return cnt > 0 ? `B${step}:${cnt}` : '';
     })
     .filter(Boolean)
@@ -276,8 +334,10 @@ export function buildFullCompanyTelegramReport(
       overdueJobs.length > 0 ? ` (⚠️ Quá hạn: ${overdueJobs.length})` : ''
     } | Xong hôm nay: ${completedJobsToday.length}`,
     '',
-    `3️⃣ SỬA CHỮA 6 BƯỚC & LƯU KHO:`,
-    `• Đang xử lý: ${standardActiveRepairs.length} máy${stepSummary ? ` (${stepSummary})` : ''}`,
+    `3️⃣ SỬA CHỮA 6 BƯỚC, CHỜ LINH KIỆN & TẬN NƠI:`,
+    `• Đang xử lý: ${standardActiveRepairs.length} máy${
+      stepSummary ? ` (${stepSummary})` : ''
+    } | ⏳ Chờ LK: ${waitingPartsRepairs.length} | 🛵 Sửa nhanh/tận nơi: ${onsiteQuickRepairs.length}`,
     `• Lưu kho ≥7 ngày: ${storageLongRepairs.length} máy | Bàn giao hôm nay: ${repairsCompletedToday.length} máy`,
     '',
     `4️⃣ BẢO HÀNH LỖI LẠI:`,
@@ -316,7 +376,9 @@ export function buildFullCompanyTelegramReport(
     )} · Lãi gộp ước tính ${formatVnd(repairRevMonth + salesRevMonth - expensesMonth)}`
   );
   lines.push('');
-  lines.push('💡 Gõ lệnh trên Bot: /nhansu /keo /suachua /baohanh /kho /doanhthu /nghitrua /help');
+  lines.push(
+    '💡 Lệnh chi tiết: /nhansu /keo /suachua /cholk /suanhanh /baohanh /kho /laptop /pc /doanhthu /hoahong /khachhang /donhang /nhatky /nghitrua /tracuu /help'
+  );
 
   return lines.join('\n').slice(0, 4096);
 }
@@ -460,20 +522,22 @@ export function buildRepairsStageReport(state: ErpState, now: Date = new Date())
   const storeName = state.settings?.storeName || '2KCom';
   const repairs = (state.repairs || []).filter((r) => !r.isWarrantyClaim);
   const active = repairs.filter((r) => r.outcome === 'active');
+  const waitingParts = active.filter((r) => Boolean(r.waitingForParts));
   const completedToday = repairs.filter(
     (r) => r.outcome === 'completed' && getLocalDateKey(r.updatedAt) === todayKey
   );
   const longStorage = active.filter((r) => countDaysOld(r.createdAt, nowMs) >= 7);
 
   const lines: string[] = [
-    `🔧 [${storeName}] KHÂU SỬA CHỮA 6 BƯỚC & LƯU KHO`,
-    `🕒 ${formatClockTime(now)} · Đang xử lý: ${active.length} máy | Lưu kho ≥7 ngày: ${longStorage.length} | Giao hôm nay: ${completedToday.length}`,
+    `🔧 [${storeName}] KHÂU SỬA CHỮA 6 BƯỚC & CHỜ LINH KIỆN`,
+    `🕒 ${formatClockTime(now)} · Đang xử lý: ${active.length} máy | ⏳ Chờ LK: ${waitingParts.length} | Lưu kho ≥7 ngày: ${longStorage.length} | Giao hôm nay: ${completedToday.length}`,
     '',
-    '📊 PHÂN BỔ THEO TỪNG BƯỚC:',
+    '📊 PHÂN BỔ THEO TỪNG KHÂU:',
+    `• ⏳ Chờ linh kiện: ${waitingParts.length} máy`,
   ];
 
   for (const step of [1, 2, 3, 4, 5, 6] as const) {
-    const count = active.filter((r) => r.step === step).length;
+    const count = active.filter((r) => !r.waitingForParts && r.step === step).length;
     lines.push(`• ${REPAIR_STEP_LABELS[step]}: ${count} máy`);
   }
 
@@ -482,8 +546,11 @@ export function buildRepairsStageReport(state: ErpState, now: Date = new Date())
     lines.push('📋 TOP PHIẾU ĐANG SỬA:');
     for (const r of active.slice(0, 8)) {
       const days = countDaysOld(r.createdAt, nowMs);
+      const stageTag = r.waitingForParts
+        ? `⏳Chờ LK${r.waitingPartName ? `: ${r.waitingPartName}` : ''}`
+        : `B${r.step}`;
       lines.push(
-        `• ${r.code} [B${r.step}] ${r.deviceName} — Khách: ${r.customerName} (KTV: ${
+        `• ${r.code} [${stageTag}] ${r.deviceName} — Khách: ${r.customerName} (KTV: ${
           r.technician || 'Chưa gán'
         }${days >= 5 ? ` · Lưu ${days} ngày` : ''})`
       );
@@ -700,6 +767,401 @@ export function buildLunchStageReport(state: ErpState, now: Date = new Date()): 
   return lines.join('\n').slice(0, 4096);
 }
 
+export function buildWaitingPartsStageReport(state: ErpState, now: Date = new Date()): string {
+  const nowMs = now.getTime();
+  const storeName = state.settings?.storeName || '2KCom';
+  const waiting = (state.repairs || []).filter(
+    (r) => r.outcome === 'active' && Boolean(r.waitingForParts)
+  );
+  const lowParts = (state.parts || []).filter((p) => p.qty <= p.minQty);
+
+  const lines: string[] = [
+    `⏳ [${storeName}] KHÂU CHỜ LINH KIỆN (${waiting.length} máy)`,
+    `🕒 ${formatClockTime(now)}`,
+    '',
+  ];
+
+  if (waiting.length === 0) {
+    lines.push('✅ Hiện không có máy nào bị tạm dừng chờ linh kiện.');
+  } else {
+    lines.push('📋 DANH SÁCH MÁY ĐANG ĐỢI LINH KIỆN:');
+    for (const r of waiting.slice(0, 12)) {
+      const waitDays = r.waitingPartSince ? countDaysOld(r.waitingPartSince, nowMs) : 0;
+      lines.push(
+        `• ${r.code} | ${r.deviceName} — Cần: ${
+          r.waitingPartName || 'Linh kiện đang đặt'
+        } (Khách: ${r.customerName} · KTV: ${r.technician}${waitDays > 0 ? ` · Đợi ${waitDays} ngày` : ''})`
+      );
+    }
+  }
+
+  if (lowParts.length > 0) {
+    lines.push('');
+    lines.push(`⚠️ KHO LINH KIỆN THIẾU / HẾT (${lowParts.length} mã):`);
+    for (const p of lowParts.slice(0, 8)) {
+      lines.push(`• [${p.sku}] ${p.name}: còn ${p.qty} ${p.unit} (định mức ${p.minQty})`);
+    }
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildQuickOnsiteStageReport(state: ErpState, now: Date = new Date()): string {
+  const storeName = state.settings?.storeName || '2KCom';
+  const quickAndOnsite = (state.repairs || []).filter(
+    (r) => r.repairMode === 'quick' || r.serviceType === 'onsite'
+  );
+  const pendingPickup = quickAndOnsite.filter(
+    (r) => r.outcome === 'active' && r.repairMode === 'quick'
+  );
+  const transferred = quickAndOnsite.filter((r) => Boolean(r.transferredToWorkflowAt));
+
+  const lines: string[] = [
+    `🛵 [${storeName}] SỬA CHỮA NHANH & KHÁCH TẬN NƠI`,
+    `🕒 ${formatClockTime(now)} · Chờ nhận máy về / xử lý nhanh: ${pendingPickup.length} | Đã chuyển về quy trình: ${transferred.length}`,
+    '',
+  ];
+
+  if (pendingPickup.length === 0) {
+    lines.push('✅ Hiện không có máy sửa tận nơi nào đang chờ nhận về.');
+  } else {
+    lines.push('📌 ĐANG Ở MỤC SỬA CHỮA NHANH:');
+    for (const r of pendingPickup.slice(0, 10)) {
+      lines.push(
+        `• ${r.code} | ${r.deviceName} — ${r.customerName} (${r.customerPhone})${
+          r.customerAddress ? ` · ĐC: ${r.customerAddress}` : ''
+        }`
+      );
+    }
+  }
+
+  if (transferred.length > 0) {
+    lines.push('');
+    lines.push('📦 ĐÃ NHẬN MÁY VỀ QUY TRÌNH SỬA CHỮA:');
+    for (const r of transferred.slice(0, 6)) {
+      lines.push(
+        `• ${r.code} [${r.waitingForParts ? '⏳Chờ LK' : `B${r.step}`}] ${r.deviceName} — ${r.customerName}`
+      );
+    }
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildLaptopStageReport(state: ErpState, now: Date = new Date()): string {
+  const storeName = state.settings?.storeName || '2KCom';
+  const laptops = (state.devices || []).filter((d) => d.kind === 'laptop');
+  const avail = laptops.filter((d) => d.status === 'available');
+  const reserved = laptops.filter((d) => d.status === 'reserved');
+  const defective = laptops.filter((d) => d.status === 'defective');
+  const sold = laptops.filter((d) => d.status === 'sold');
+  const totalCost = [...avail, ...reserved].reduce((s, d) => s + (d.costPrice || 0), 0);
+
+  const lines: string[] = [
+    `💻 [${storeName}] CHI TIẾT KHO LAPTOP`,
+    `🕒 ${formatClockTime(now)}`,
+    `• Sẵn bán: ${avail.length} | Giữ cọc: ${reserved.length} | Lỗi/Thanh lý: ${defective.length} | Đã bán: ${sold.length}`,
+    `• Tổng vốn tồn kho Laptop: ${formatVnd(totalCost)}`,
+    '',
+    '📋 LAPTOP SẴN BÁN & GIỮ CỌC:',
+  ];
+
+  const stockList = [...avail, ...reserved];
+  if (stockList.length === 0) {
+    lines.push('• Hiện chưa có Laptop sẵn bán trong kho.');
+  } else {
+    for (const d of stockList.slice(0, 12)) {
+      lines.push(
+        `• ${d.brand} ${d.model} [${d.status === 'reserved' ? 'Giữ cọc' : 'Sẵn bán'}] — ${
+          d.specs
+        } | Bán: ${formatVnd(d.retailPrice)}`
+      );
+    }
+    if (stockList.length > 12) {
+      lines.push(`• ... và ${stockList.length - 12} máy khác.`);
+    }
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildPcStageReport(state: ErpState, now: Date = new Date()): string {
+  const storeName = state.settings?.storeName || '2KCom';
+  const pcs = (state.devices || []).filter((d) => d.kind === 'pc');
+  const avail = pcs.filter((d) => d.status === 'available');
+  const reserved = pcs.filter((d) => d.status === 'reserved');
+  const defective = pcs.filter((d) => d.status === 'defective');
+  const sold = pcs.filter((d) => d.status === 'sold');
+  const totalCost = [...avail, ...reserved].reduce((s, d) => s + (d.costPrice || 0), 0);
+
+  const lines: string[] = [
+    `🖥️ [${storeName}] CHI TIẾT KHO PC LẮP RÁP`,
+    `🕒 ${formatClockTime(now)}`,
+    `• Sẵn bán: ${avail.length} | Giữ cọc: ${reserved.length} | Lỗi/Thanh lý: ${defective.length} | Đã bán: ${sold.length}`,
+    `• Tổng vốn tồn kho PC: ${formatVnd(totalCost)}`,
+    '',
+    '📋 PC LẮP RÁP TRONG KHO:',
+  ];
+
+  const stockList = [...avail, ...reserved];
+  if (stockList.length === 0) {
+    lines.push('• Hiện chưa có PC lắp ráp nào trong kho.');
+  } else {
+    for (const d of stockList.slice(0, 12)) {
+      lines.push(
+        `• ${d.brand} ${d.model} [${d.status === 'reserved' ? 'Giữ cọc' : 'Sẵn bán'}] — ${
+          d.specs
+        } | Bán: ${formatVnd(d.retailPrice)}`
+      );
+    }
+    if (stockList.length > 12) {
+      lines.push(`• ... và ${stockList.length - 12} bộ PC khác.`);
+    }
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildCommissionStageReport(state: ErpState, now: Date = new Date()): string {
+  const todayKey = getLocalDateKeyFromDate(now);
+  const monthKey = getLocalMonthKeyFromDate(now);
+  const storeName = state.settings?.storeName || '2KCom';
+  const jobs = (state.chatMessages || [])
+    .filter((m) => m.type === 'job' && m.job?.status === 'completed')
+    .map((m) => m.job!);
+
+  const activeStaff = (state.staff || []).filter((s) => s.active);
+  const staffMap = new Map(activeStaff.map((s) => [s.name, s]));
+
+  const monthJobs = jobs.filter((j) => getLocalMonthKey(j.completedAt || j.claimedAt) === monthKey);
+  const todayJobs = jobs.filter((j) => getLocalDateKey(j.completedAt || j.claimedAt) === todayKey);
+
+  const totalCommMonth = monthJobs.reduce(
+    (s, j) => s + computeCommissionLocal(j, state.settings, j.claimedBy ? staffMap.get(j.claimedBy) : undefined),
+    0
+  );
+  const totalCommToday = todayJobs.reduce(
+    (s, j) => s + computeCommissionLocal(j, state.settings, j.claimedBy ? staffMap.get(j.claimedBy) : undefined),
+    0
+  );
+
+  const lines: string[] = [
+    `💸 [${storeName}] HOA HỒNG KÈO NHÂN VIÊN`,
+    `🕒 ${formatClockTime(now)} · Hôm nay (${todayJobs.length} kèo): ${formatVnd(totalCommToday)} | Tháng ${now.getMonth() + 1} (${monthJobs.length} kèo): ${formatVnd(totalCommMonth)}`,
+    '',
+    `📊 CHI TIẾT THÁNG ${now.getMonth() + 1}/${now.getFullYear()}:`,
+  ];
+
+  for (const s of activeStaff) {
+    const mine = monthJobs.filter((j) => j.claimedBy === s.name);
+    const shopCnt = mine.filter((j) => (j.locationType || 'shop') === 'shop').length;
+    const onsiteCnt = mine.filter((j) => j.locationType === 'onsite').length;
+    const commSum = mine.reduce((sum, j) => sum + computeCommissionLocal(j, state.settings, s), 0);
+    const manualCnt = mine.filter((j) => j.manualCommission !== undefined).length;
+    lines.push(
+      `• ${s.name}: ${mine.length} kèo (Tiệm ${shopCnt} · Ngoài ${onsiteCnt}${
+        manualCnt > 0 ? ` · ${manualCnt} nhập tay` : ''
+      }) → ${formatVnd(commSum)}`
+    );
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildCustomersStageReport(state: ErpState, now: Date = new Date()): string {
+  const storeName = state.settings?.storeName || '2KCom';
+  const customers = state.customers || [];
+  const vipCount = customers.filter((c) => c.tier === 'vip').length;
+  const techCount = customers.filter((c) => c.tier === 'technician').length;
+  const debtors = customers
+    .map((c) => ({ c, debt: Math.max(0, (c.totalSpent || 0) - (c.totalPaid || 0)) }))
+    .filter((x) => x.debt > 0)
+    .sort((a, b) => b.debt - a.debt);
+  const totalDebt = debtors.reduce((s, x) => s + x.debt, 0);
+
+  const lines: string[] = [
+    `🤝 [${storeName}] KHÁCH HÀNG, THỢ THÂN THIẾT & CÔNG NỢ`,
+    `🕒 ${formatClockTime(now)}`,
+    `• Tổng khách hàng: ${customers.length} (VIP: ${vipCount} | Thợ quen: ${techCount})`,
+    `• Tổng công nợ chưa thu: ${formatVnd(totalDebt)} (${debtors.length} khách)`,
+    '',
+  ];
+
+  if (debtors.length === 0) {
+    lines.push('✅ Không có khách hàng nào đang nợ công nợ.');
+  } else {
+    lines.push('💳 DANH SÁCH KHÁCH CÒN CÔNG NỢ:');
+    for (const { c, debt } of debtors.slice(0, 10)) {
+      lines.push(`• ${c.name} (${c.phone}): Nợ ${formatVnd(debt)}`);
+    }
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildOrdersStageReport(state: ErpState, now: Date = new Date()): string {
+  const todayKey = getLocalDateKeyFromDate(now);
+  const monthKey = getLocalMonthKeyFromDate(now);
+  const storeName = state.settings?.storeName || '2KCom';
+  const orders = state.orders || [];
+  const inbound = state.inboundReceipts || [];
+
+  const ordersToday = orders.filter((o) => getLocalDateKey(o.createdAt) === todayKey);
+  const ordersMonth = orders.filter((o) => getLocalMonthKey(o.createdAt) === monthKey);
+
+  const lines: string[] = [
+    `🧾 [${storeName}] ĐƠN BÁN HÀNG & NHẬP KHO`,
+    `🕒 ${formatClockTime(now)}`,
+    `• Đơn bán hôm nay: ${ordersToday.length} (${formatVnd(
+      ordersToday.reduce((s, o) => s + (o.total || 0), 0)
+    )}) | Tháng ${now.getMonth() + 1}: ${ordersMonth.length} đơn`,
+    `• Tổng phiếu nhập kho: ${inbound.length} phiếu`,
+    '',
+    '🛒 ĐƠN BÁN GẦN NHẤT:',
+  ];
+
+  if (orders.length === 0) {
+    lines.push('• Chưa có đơn bán hàng nào.');
+  } else {
+    for (const o of orders.slice(0, 6)) {
+      lines.push(
+        `• ${o.code} [${o.orderType === 'pos' ? 'POS' : 'Bán máy'}] ${o.customerName} — ${formatVnd(
+          o.total
+        )} (${o.paymentMethod})`
+      );
+    }
+  }
+
+  if (inbound.length > 0) {
+    lines.push('');
+    lines.push('📥 PHIẾU NHẬP KHO GẦN NHẤT:');
+    for (const r of inbound.slice(0, 4)) {
+      lines.push(`• ${r.code} (${r.supplier}) — ${r.summary} (${r.totalQty} SL) · ${formatVnd(r.totalCost)}`);
+    }
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildLogsStageReport(state: ErpState, now: Date = new Date()): string {
+  const storeName = state.settings?.storeName || '2KCom';
+  const logs = state.logs || [];
+
+  const lines: string[] = [
+    `📜 [${storeName}] 10 THAO TÁC HỆ THỐNG MỚI NHẤT`,
+    `🕒 ${formatClockTime(now)}`,
+    '',
+  ];
+
+  if (logs.length === 0) {
+    lines.push('• Chưa có nhật ký thao tác nào.');
+  } else {
+    for (const log of logs.slice(0, 10)) {
+      const t = new Date(log.timestamp);
+      const timeStr = Number.isNaN(t.getTime())
+        ? ''
+        : t.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      lines.push(`• [${timeStr}] ${log.actor} · ${log.action}: ${log.detail}`);
+    }
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
+export function buildLookupCommandReport(
+  state: ErpState,
+  rawQuery: string,
+  now: Date = new Date()
+): string {
+  const storeName = state.settings?.storeName || '2KCom';
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) {
+    return [
+      `🔎 [${storeName}] CÁCH DÙNG LỆNH TRA CỨU NHANH:`,
+      'Gõ: /tracuu <Mã phiếu SC / Kèo / SĐT / IMEI / Tên máy / Tên linh kiện>',
+      'Ví dụ:',
+      '• /tracuu SC-261204',
+      '• /tracuu 0918',
+      '• /tracuu Latitude',
+    ].join('\n');
+  }
+
+  const matchedRepairs = (state.repairs || [])
+    .filter((r) =>
+      `${r.code} ${r.customerName} ${r.customerPhone} ${r.deviceName} ${r.imeiOrSn} ${r.issue} ${
+        r.waitingPartName || ''
+      }`
+        .toLowerCase()
+        .includes(q)
+    )
+    .slice(0, 5);
+
+  const matchedDevices = (state.devices || [])
+    .filter((d) =>
+      `${d.brand} ${d.model} ${d.imeiOrSerial} ${d.specs}`.toLowerCase().includes(q)
+    )
+    .slice(0, 5);
+
+  const matchedParts = (state.parts || [])
+    .filter((p) => `${p.sku} ${p.barcode} ${p.name} ${p.category}`.toLowerCase().includes(q))
+    .slice(0, 5);
+
+  const lines: string[] = [
+    `🔎 [${storeName}] KẾT QUẢ TRA CỨU: "${rawQuery.trim()}"`,
+    `🕒 ${formatClockTime(now)}`,
+    '',
+  ];
+
+  if (matchedRepairs.length > 0) {
+    lines.push(`🔧 PHIẾU SỬA CHỮA (${matchedRepairs.length}):`);
+    for (const r of matchedRepairs) {
+      const st =
+        r.outcome === 'completed'
+          ? 'Đã giao'
+          : r.outcome === 'returned_unrepaired'
+          ? 'Trả không sửa'
+          : r.waitingForParts
+          ? `⏳Chờ LK${r.waitingPartName ? `: ${r.waitingPartName}` : ''}`
+          : `B${r.step}`;
+      lines.push(
+        `• ${r.code} [${st}] ${r.deviceName} — ${r.customerName} (${r.customerPhone}) · ${formatVnd(
+          r.quotedPrice
+        )}`
+      );
+    }
+    lines.push('');
+  }
+
+  if (matchedDevices.length > 0) {
+    lines.push(`💻 KHO LAPTOP & PC (${matchedDevices.length}):`);
+    for (const d of matchedDevices) {
+      lines.push(
+        `• ${d.brand} ${d.model} [${d.status}] SN: ${d.imeiOrSerial} — Bán ${formatVnd(
+          d.retailPrice
+        )}`
+      );
+    }
+    lines.push('');
+  }
+
+  if (matchedParts.length > 0) {
+    lines.push(`🧩 KHO LINH KIỆN (${matchedParts.length}):`);
+    for (const p of matchedParts) {
+      lines.push(`• [${p.sku}] ${p.name} — Tồn: ${p.qty} ${p.unit} · Bán ${formatVnd(p.retailPrice)}`);
+    }
+  }
+
+  if (
+    matchedRepairs.length === 0 &&
+    matchedDevices.length === 0 &&
+    matchedParts.length === 0
+  ) {
+    lines.push('❌ Không tìm thấy phiếu sửa, thiết bị hay linh kiện nào khớp từ khoá.');
+  }
+
+  return lines.join('\n').slice(0, 4096);
+}
+
 export function buildTelegramCommandHelp(
   storeName = '2KCom',
   chatId?: string,
@@ -730,6 +1192,81 @@ export function normalizeTelegramCommand(rawText: string): string {
   const firstToken = (rawText || '').trim().split(/\s+/)[0] || '';
   if (!firstToken.startsWith('/')) return '';
   return firstToken.split('@')[0].toLowerCase();
+}
+
+export function renderAuthorizedTelegramCommand(
+  rawText: string,
+  stateSnapshot: ErpState,
+  chatId?: string,
+  now: Date = new Date()
+): string {
+  const trimmed = (rawText || '').trim();
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const firstToken = normalized.split(/\s+/)[0] || '';
+  const cmd = firstToken.split('@')[0].toLowerCase();
+  const args = normalized.slice(firstToken.length).trim();
+  const storeName = stateSnapshot?.settings?.storeName || '2KCom';
+
+  switch (cmd) {
+    case '/tongquan':
+    case '/all':
+    case '/cty':
+      return buildFullCompanyTelegramReport(stateSnapshot, now);
+    case '/nhansu':
+    case '/nv':
+      return buildStaffStageReport(stateSnapshot, now);
+    case '/keo':
+    case '/jobs':
+      return buildJobsStageReport(stateSnapshot, now);
+    case '/suachua':
+    case '/sua':
+      return buildRepairsStageReport(stateSnapshot, now);
+    case '/cholk':
+    case '/cholinhkien':
+      return buildWaitingPartsStageReport(stateSnapshot, now);
+    case '/suanhanh':
+    case '/tannoi':
+    case '/onsite':
+      return buildQuickOnsiteStageReport(stateSnapshot, now);
+    case '/baohanh':
+    case '/bh':
+      return buildWarrantyStageReport(stateSnapshot, now);
+    case '/kho':
+    case '/tonkho':
+      return buildInventoryStageReport(stateSnapshot, now);
+    case '/laptop':
+      return buildLaptopStageReport(stateSnapshot, now);
+    case '/pc':
+      return buildPcStageReport(stateSnapshot, now);
+    case '/doanhthu':
+    case '/taichinh':
+      return buildRevenueStageReport(stateSnapshot, now);
+    case '/hoahong':
+    case '/commission':
+      return buildCommissionStageReport(stateSnapshot, now);
+    case '/khachhang':
+    case '/congno':
+    case '/khach':
+      return buildCustomersStageReport(stateSnapshot, now);
+    case '/donhang':
+    case '/nhaphang':
+      return buildOrdersStageReport(stateSnapshot, now);
+    case '/nhatky':
+    case '/log':
+      return buildLogsStageReport(stateSnapshot, now);
+    case '/nghitrua':
+    case '/off':
+      return buildLunchStageReport(stateSnapshot, now);
+    case '/tracuu':
+    case '/tim':
+    case '/find':
+      return buildLookupCommandReport(stateSnapshot, args, now);
+    case '/help':
+    case '/menu':
+      return buildTelegramCommandHelp(storeName, chatId, true);
+    default:
+      return `❓ Lệnh "${cmd}" chưa được hỗ trợ.\nGõ /help để xem danh sách lệnh từng khâu của ${storeName}.`;
+  }
 }
 
 export function handleTelegramCommandText(
@@ -779,33 +1316,5 @@ export function handleTelegramCommandText(
     ].join('\n');
   }
 
-  switch (cmd) {
-    case '/tongquan':
-    case '/all':
-    case '/cty':
-      return buildFullCompanyTelegramReport(stateSnapshot, now);
-    case '/nhansu':
-    case '/nv':
-      return buildStaffStageReport(stateSnapshot, now);
-    case '/keo':
-    case '/jobs':
-      return buildJobsStageReport(stateSnapshot, now);
-    case '/suachua':
-    case '/sua':
-      return buildRepairsStageReport(stateSnapshot, now);
-    case '/baohanh':
-    case '/bh':
-      return buildWarrantyStageReport(stateSnapshot, now);
-    case '/kho':
-    case '/tonkho':
-      return buildInventoryStageReport(stateSnapshot, now);
-    case '/doanhthu':
-    case '/taichinh':
-      return buildRevenueStageReport(stateSnapshot, now);
-    case '/nghitrua':
-    case '/off':
-      return buildLunchStageReport(stateSnapshot, now);
-    default:
-      return `❓ Lệnh "${cmd}" chưa được hỗ trợ.\nGõ /help để xem danh sách lệnh từng khâu của ${storeName}.`;
-  }
+  return renderAuthorizedTelegramCommand(rawText, stateSnapshot, normalizedIncoming, now);
 }

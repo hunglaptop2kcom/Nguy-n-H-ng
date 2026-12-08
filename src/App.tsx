@@ -211,6 +211,7 @@ const AppShell: React.FC = () => {
           <RepairWorkflowView
             key="quick"
             mode="quick"
+            onNavigate={setActiveTab}
             externalCreateOpen={quickRepairOpen}
             onCloseExternalCreate={() => setQuickRepairOpen(false)}
             onPreviewCustomerQr={handleOpenCustomerQrPreview}
@@ -221,6 +222,7 @@ const AppShell: React.FC = () => {
           <RepairWorkflowView
             key="workflow"
             mode="workflow"
+            onNavigate={setActiveTab}
             externalCreateOpen={quickRepairOpen}
             onCloseExternalCreate={() => setQuickRepairOpen(false)}
             onPreviewCustomerQr={handleOpenCustomerQrPreview}
@@ -231,6 +233,7 @@ const AppShell: React.FC = () => {
           <RepairWorkflowView
             key="storage"
             mode="storage"
+            onNavigate={setActiveTab}
             externalCreateOpen={quickRepairOpen}
             onCloseExternalCreate={() => setQuickRepairOpen(false)}
             onPreviewCustomerQr={handleOpenCustomerQrPreview}

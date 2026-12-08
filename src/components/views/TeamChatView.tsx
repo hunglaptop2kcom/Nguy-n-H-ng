@@ -75,6 +75,8 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
   const [jobReward, setJobReward] = useState(250000);
   const [jobPriority, setJobPriority] = useState<ServiceJobData['priority']>('Gấp');
   const [jobLocationType, setJobLocationType] = useState<JobLocationType>('shop');
+  const [jobCustomerName, setJobCustomerName] = useState('');
+  const [jobCustomerPhone, setJobCustomerPhone] = useState('');
   const [jobCustomerAddress, setJobCustomerAddress] = useState('');
   const [jobMapUrl, setJobMapUrl] = useState('');
   const [jobManualCommInput, setJobManualCommInput] = useState<string>('');
@@ -128,10 +130,18 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
       setJobDevice(`${ticket.deviceName} — ${ticket.customerName}`);
       setJobIssue(ticket.issue);
       setJobLinkedCode(ticket.code);
+      setJobCustomerName(ticket.customerName);
+      setJobCustomerPhone(ticket.customerPhone);
       setJobReward(ticket.quotedPrice > 0 ? Math.round(ticket.quotedPrice * 0.25) : 200000);
       const cust = state.customers.find((c) => c.id === ticket.customerId);
       if (cust?.address) {
         setJobCustomerAddress(cust.address);
+      }
+      if (ticket.serviceType) {
+        setJobLocationType(ticket.serviceType);
+      }
+      if (ticket.mapUrl) {
+        setJobMapUrl(ticket.mapUrl);
       }
     }
   };
@@ -150,6 +160,8 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
       rewardAmount: jobReward,
       priority: jobPriority,
       locationType: jobLocationType,
+      customerName: jobCustomerName,
+      customerPhone: jobCustomerPhone,
       customerAddress: jobCustomerAddress,
       mapUrl: jobMapUrl,
       manualCommission: parsedManual,
@@ -161,6 +173,8 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
     setJobDevice('');
     setJobIssue('');
     setJobLocationType('shop');
+    setJobCustomerName('');
+    setJobCustomerPhone('');
     setJobCustomerAddress('');
     setJobMapUrl('');
     setJobManualCommInput('');
@@ -383,9 +397,18 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
                             {formatJobLocationLabel(job.locationType)}
                           </span>
                           {job.linkedTicketCode && (
-                            <span className="font-mono text-[11px] text-sky-400">
-                              Phiếu: {job.linkedTicketCode}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate(
+                                  job.locationType === 'onsite' ? 'quick-repair' : 'repair-workflow'
+                                )
+                              }
+                              className="font-mono text-[11px] text-sky-400 hover:underline"
+                            >
+                              {job.locationType === 'onsite' ? 'Sửa nhanh: ' : 'Phiếu: '}
+                              {job.linkedTicketCode}
+                            </button>
                           )}
                         </div>
                         <span className="text-[11px] text-slate-400">
@@ -826,7 +849,7 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
               >
                 <option value="shop">Kèo tại tiệm</option>
-                <option value="onsite">Kèo ngoài (tận nơi)</option>
+                <option value="onsite">Kèo ngoài (tận nơi → tự vào Sửa nhanh)</option>
               </select>
             </div>
             <div>
@@ -844,6 +867,34 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({ onNavigate }) => {
               </select>
             </div>
           </div>
+
+          {jobLocationType === 'onsite' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3">
+              <div className="sm:col-span-2 text-[11px] font-semibold text-amber-300">
+                Khách sửa tận nơi: Hệ thống sẽ tự động lập phiếu vào mục Sửa chữa nhanh (Bấm &quot;Nhận máy về&quot; để chuyển sang Quy trình sửa chữa)
+              </div>
+              <div>
+                <label className="block font-medium text-slate-300 mb-1">Tên khách hàng tận nơi</label>
+                <input
+                  type="text"
+                  value={jobCustomerName}
+                  onChange={(e) => setJobCustomerName(e.target.value)}
+                  placeholder="VD: Anh Minh Dĩ An"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-300 mb-1">SĐT khách hàng</label>
+                <input
+                  type="text"
+                  value={jobCustomerPhone}
+                  onChange={(e) => setJobCustomerPhone(e.target.value)}
+                  placeholder="09xx xxx xxx"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

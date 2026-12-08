@@ -157,7 +157,8 @@ async function callTelegramApi<T = unknown>(
 
 async function ensureBotCommandsRegistered(token: string): Promise<boolean> {
   if (!token || !BOT_TOKEN_REGEX.test(token)) return false;
-  if (runtimeTelegram.commandsRegisteredToken === token) return true;
+  const sig = `${token}:${TELEGRAM_BOT_COMMANDS.map((c) => c.command).join(',')}`;
+  if (runtimeTelegram.commandsRegisteredToken === sig) return true;
   const commandsPayload = [
     ...TELEGRAM_BOT_COMMANDS.map((c) => ({
       command: c.command,
@@ -169,7 +170,7 @@ async function ensureBotCommandsRegistered(token: string): Promise<boolean> {
     commands: commandsPayload,
   });
   if (res.ok) {
-    runtimeTelegram.commandsRegisteredToken = token;
+    runtimeTelegram.commandsRegisteredToken = sig;
     return true;
   }
   return false;
@@ -551,7 +552,9 @@ async function startServer() {
       botName: runtimeTelegram.botName,
       maskedToken: maskToken(token),
       pollingEnabled: runtimeTelegram.pollingEnabled,
-      commandsRegistered: runtimeTelegram.commandsRegisteredToken === token,
+      commandsRegistered:
+        Boolean(runtimeTelegram.commandsRegisteredToken) &&
+        runtimeTelegram.commandsRegisteredToken.startsWith(`${token}:`),
       commandsCount: TELEGRAM_BOT_COMMANDS.length,
       hasSyncedSnapshot: Boolean(latestCompanySnapshot),
       lastSnapshotAt: latestSnapshotUpdatedAt,

@@ -141,21 +141,20 @@ export function createAuthAndSyncService(
     return `scrypt$${salt}$${derived}`;
   };
 
-  // Seed default first-run admin account (admin / admin123 or ADMIN_BOOT_PASSCODE) if none exists
+  // Seed default first-run admin account (admin / admin123) if none exists.
+  // Optional ADMIN_BOOT_PASSCODE in env remains supported as a backup recovery passcode at login.
   if (authStore.accounts.length === 0) {
-    const envBootPass = (process.env.ADMIN_BOOT_PASSCODE || '').trim();
-    const initialPass = envBootPass || 'admin123';
     authStore.accounts.push({
       id: `acc_${crypto.randomBytes(6).toString('hex')}`,
       staffId: 'st_1',
       staffName: 'Quản trị hệ thống',
       role: 'Quản trị hệ thống',
       username: 'admin',
-      passwordHash: hashPassword(initialPass),
+      passwordHash: hashPassword('admin123'),
       permissions: [...ALL_PERMISSIONS],
       active: true,
       isPrimaryAdmin: true,
-      isDefaultPassword: !envBootPass,
+      isDefaultPassword: true,
       createdAt: new Date().toISOString(),
     });
     saveAuthStore(authStore);
@@ -465,7 +464,7 @@ export function createAuthAndSyncService(
       res.json({
         hasAccounts: authStore.accounts.length > 0,
         needsBootstrap: authStore.accounts.length === 0,
-        usingDefaultAdminPassword: Boolean(primaryAdmin?.isDefaultPassword && !envPass),
+        usingDefaultAdminPassword: Boolean(primaryAdmin?.isDefaultPassword),
         envPasscodeConfigured: Boolean(envPass),
         syncRevision: syncStore.revision,
         hasSyncedState: Boolean(syncStore.state),
@@ -695,7 +694,13 @@ export function createAuthAndSyncService(
       const currentPassword = typeof body?.currentPassword === 'string' ? body.currentPassword : '';
       const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
 
-      if (!verifyPassword(currentPassword, resolved.account.passwordHash)) {
+      const envPass = (process.env.ADMIN_BOOT_PASSCODE || '').trim();
+      const matchesBackupPass =
+        Boolean(envPass) &&
+        Boolean(resolved.account.isPrimaryAdmin) &&
+        safeCompareStrings(currentPassword, envPass);
+
+      if (!verifyPassword(currentPassword, resolved.account.passwordHash) && !matchesBackupPass) {
         res.status(400).json({ ok: false, error: 'Mật khẩu hiện tại không đúng' });
         return;
       }

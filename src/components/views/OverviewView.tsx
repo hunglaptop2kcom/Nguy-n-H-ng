@@ -69,11 +69,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const pendingInspection = state.repairs.filter(
     (r) => r.outcome === 'active' && (r.step === 1 || r.step === 2)
   );
+  const waitingPartsRepairs = state.repairs.filter(
+    (r) => r.outcome === 'active' && Boolean(r.waitingForParts)
+  );
   const inProgressRepairs = state.repairs.filter(
-    (r) => r.outcome === 'active' && r.step === 3
+    (r) => r.outcome === 'active' && r.step === 3 && !r.waitingForParts
   );
   const readyForHandover = state.repairs.filter(
-    (r) => r.outcome === 'active' && r.step === 4
+    (r) => r.outcome === 'active' && r.step === 4 && !r.waitingForParts
   );
   const totalActiveAtShop = state.repairs.filter((r) => r.outcome === 'active').length;
 
@@ -291,12 +294,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
             <div className="mt-3 flex items-baseline gap-1.5">
               <span className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {inProgressRepairs.length}
+                {inProgressRepairs.length + waitingPartsRepairs.length}
               </span>
               <span className="text-xs text-slate-400">máy</span>
+              {waitingPartsRepairs.length > 0 && (
+                <span className="ml-auto rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400 tabular-nums">
+                  Chờ LK: {waitingPartsRepairs.length}
+                </span>
+              )}
             </div>
             <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Kỹ thuật viên đang xử lý / Chờ linh kiện thay thế
+              Đang sửa: {inProgressRepairs.length} · Chờ linh kiện về: {waitingPartsRepairs.length}
             </div>
             <div className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-amber-500">
               <span>Xem chi tiết</span>

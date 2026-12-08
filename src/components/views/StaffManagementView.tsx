@@ -51,14 +51,7 @@ import {
 import {
   TELEGRAM_BOT_COMMANDS,
   buildFullCompanyTelegramReport,
-  buildInventoryStageReport,
-  buildJobsStageReport,
-  buildLunchStageReport,
-  buildRepairsStageReport,
-  buildRevenueStageReport,
-  buildStaffStageReport,
-  buildTelegramCommandHelp,
-  buildWarrantyStageReport,
+  renderAuthorizedTelegramCommand,
 } from '../../utils/companyTelegramReports';
 import { isSafeHttpUrl } from '../../utils/urlSafety';
 import {
@@ -190,6 +183,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
   const [tgBusy, setTgBusy] = useState(false);
   const [detectedChats, setDetectedChats] = useState<DetectedChat[]>([]);
   const [selectedBotCmd, setSelectedBotCmd] = useState<string>('tongquan');
+  const [botCmdQuery, setBotCmdQuery] = useState<string>('');
   const [dailyReportDate, setDailyReportDate] = useState<string>(getTodayDateInput());
   const [monthlyReportMonth, setMonthlyReportMonth] = useState<string>(
     getCurrentMonthInput()
@@ -393,33 +387,17 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
   );
 
   const selectedCmdPreview = useMemo(() => {
-    switch (selectedBotCmd) {
-      case 'nhansu':
-        return buildStaffStageReport(state);
-      case 'keo':
-        return buildJobsStageReport(state);
-      case 'suachua':
-        return buildRepairsStageReport(state);
-      case 'baohanh':
-        return buildWarrantyStageReport(state);
-      case 'kho':
-        return buildInventoryStageReport(state);
-      case 'doanhthu':
-        return buildRevenueStageReport(state);
-      case 'nghitrua':
-        return buildLunchStageReport(state);
-      case 'help':
-        return buildTelegramCommandHelp(
-          state.settings.storeName,
-          tgChatIdInput.trim() || tgStatus.chatId,
-          true
-        );
-      case 'tongquan':
-      default:
-        return fullCompanyPreview;
-    }
+    const fullCmd =
+      selectedBotCmd === 'tracuu' && botCmdQuery.trim()
+        ? `/tracuu ${botCmdQuery.trim()}`
+        : `/${selectedBotCmd}`;
+    return renderAuthorizedTelegramCommand(
+      fullCmd,
+      state,
+      tgChatIdInput.trim() || tgStatus.chatId
+    );
   }, [
-    fullCompanyPreview,
+    botCmdQuery,
     selectedBotCmd,
     state,
     tgChatIdInput,
@@ -2184,7 +2162,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-[340px] overflow-y-auto pr-1">
                   {TELEGRAM_BOT_COMMANDS.map((cmd) => {
                     const isSelected = selectedBotCmd === cmd.command;
                     return (
@@ -2217,21 +2195,15 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                           type="button"
                           onClick={() => {
                             setSelectedBotCmd(cmd.command);
-                            let reportText = fullCompanyPreview;
-                            if (cmd.command === 'nhansu') reportText = buildStaffStageReport(state);
-                            else if (cmd.command === 'keo') reportText = buildJobsStageReport(state);
-                            else if (cmd.command === 'suachua') reportText = buildRepairsStageReport(state);
-                            else if (cmd.command === 'baohanh') reportText = buildWarrantyStageReport(state);
-                            else if (cmd.command === 'kho') reportText = buildInventoryStageReport(state);
-                            else if (cmd.command === 'doanhthu') reportText = buildRevenueStageReport(state);
-                            else if (cmd.command === 'nghitrua') reportText = buildLunchStageReport(state);
-                            else if (cmd.command === 'help') {
-                              reportText = buildTelegramCommandHelp(
-                                state.settings.storeName,
-                                tgChatIdInput.trim() || tgStatus.chatId,
-                                true
-                              );
-                            }
+                            const fullCmd =
+                              cmd.command === 'tracuu' && botCmdQuery.trim()
+                                ? `/tracuu ${botCmdQuery.trim()}`
+                                : `/${cmd.command}`;
+                            const reportText = renderAuthorizedTelegramCommand(
+                              fullCmd,
+                              state,
+                              tgChatIdInput.trim() || tgStatus.chatId
+                            );
                             void sendTelegramReport({
                               type: 'company',
                               title: `Lệnh /${cmd.command} (${cmd.stageLabel})`,
@@ -2249,11 +2221,29 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                   })}
                 </div>
 
+                {selectedBotCmd === 'tracuu' && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={botCmdQuery}
+                      onChange={(e) => setBotCmdQuery(e.target.value)}
+                      placeholder="Nhập từ khoá thử cho /tracuu (VD: SC-, 0918, Dell, RAM...)"
+                      className="flex-1 rounded-lg border border-sky-500/40 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
                     <span>
                       Xem trước phản hồi của Bot cho lệnh{' '}
-                      <strong className="font-mono text-sky-400">/{selectedBotCmd}</strong>:
+                      <strong className="font-mono text-sky-400">
+                        /{selectedBotCmd}
+                        {selectedBotCmd === 'tracuu' && botCmdQuery.trim()
+                          ? ` ${botCmdQuery.trim()}`
+                          : ''}
+                      </strong>
+                      :
                     </span>
                     {tgStatus.lastCommandSummary && (
                       <span className="font-mono text-[10px] text-emerald-400">
@@ -2261,7 +2251,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <pre className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b111b] p-3 text-[11px] font-mono text-slate-700 dark:text-slate-300 whitespace-pre-wrap max-h-[165px] overflow-y-auto leading-relaxed">
+                  <pre className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b111b] p-3 text-[11px] font-mono text-slate-700 dark:text-slate-300 whitespace-pre-wrap max-h-[180px] overflow-y-auto leading-relaxed">
                     {selectedCmdPreview}
                   </pre>
                 </div>

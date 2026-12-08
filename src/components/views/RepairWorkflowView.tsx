@@ -23,6 +23,11 @@ import {
   RotateCcw,
   QrCode,
   MessageSquare,
+  Hourglass,
+  MapPin,
+  ExternalLink,
+  PackageCheck,
+  ArrowRight,
 } from 'lucide-react';
 import { QC_CRITERIA } from '../../data/seedData';
 import {
@@ -30,14 +35,16 @@ import {
   REPAIR_ISSUE_QUICK_PICKS,
 } from '../../data/hardwarePresets';
 import { useErpStore } from '../../store/useErpStore';
-import { RepairStep, RepairTicket } from '../../types/erp';
+import { JobLocationType, NavTab, RepairStep, RepairTicket } from '../../types/erp';
 import { formatDate, formatDateTime, formatShortTrieu, formatVnd } from '../../utils/format';
+import { isSafeHttpUrl, sanitizeMapUrl } from '../../utils/urlSafety';
 import { Modal } from '../common/Modal';
 import { PartIconBadge, PartIconPicker } from '../common/PartIcon';
 import { TicketQrImage, TicketQrModal } from '../common/TicketQrModal';
 
 interface RepairWorkflowViewProps {
   mode?: 'workflow' | 'quick' | 'storage';
+  onNavigate?: (tab: NavTab) => void;
   externalCreateOpen?: boolean;
   onCloseExternalCreate?: () => void;
   onPreviewCustomerQr?: (ticket: RepairTicket) => void;
@@ -54,6 +61,7 @@ const STEP_DEFINITIONS: { step: RepairStep; title: string; subtitle: string }[] 
 
 export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
   mode = 'workflow',
+  onNavigate,
   externalCreateOpen = false,
   onCloseExternalCreate,
   onPreviewCustomerQr,
@@ -62,6 +70,8 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
     state,
     createRepairTicket,
     updateRepairTicket,
+    setRepairWaitingParts,
+    transferOnsiteToWorkflow,
     attachPartToRepair,
     attachCustomPartToRepair,
     removePartFromRepair,
@@ -75,13 +85,13 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
 
   const [viewMode, setViewMode] = useState<'table' | 'kanban'>('kanban');
   const [draggingTicketId, setDraggingTicketId] = useState<string | null>(null);
-  const [dragOverStep, setDragOverStep] = useState<RepairStep | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<RepairStep | 'waiting_parts' | null>(null);
   const [filterMode, setFilterMode] = useState<string>(mode === 'storage' ? 'active' : 'ALL');
   const [techFilter, setTechFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals
-  const [createOpen, setCreateOpen] = useState(mode === 'quick');
+  const [createOpen, setCreateOpen] = useState(false);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [publicLookupOpen, setPublicLookupOpen] = useState(false);
   const [lookupQuery, setLookupQuery] = useState('');
@@ -100,6 +110,12 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
   const [cQuote, setCQuote] = useState(0);
   const [cPromised, setCPromised] = useState('');
   const [cNotes, setCNotes] = useState('');
+  const [cServiceType, setCServiceType] = useState<JobLocationType>(
+    mode === 'quick' ? 'onsite' : 'shop'
+  );
+  const [cAddress, setCAddress] = useState('');
+  const [cMapUrl, setCMapUrl] = useState('');
+  const [waitingPartInput, setWaitingPartInput] = useState('');
 
   // Ticket detail local inputs
   const [attachPartId, setAttachPartId] = useState(state.parts[0]?.id || '');
@@ -127,15 +143,45 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
     [state.repairs, selectedTicketId]
   );
 
+  // Scope tickets by view mode:
+  // - quick: onsite ("sửa tận nơi") or repairMode === 'quick'
+  // - workflow: standard repair workflow (and onsite tickets transferred via "Nhận máy về")
+  // - storage: all tickets
+  const modeTickets = useMemo(() => {
+    if (mode === 'quick') {
+      return state.repairs.filter(
+        (r) => r.repairMode === 'quick' || r.serviceType === 'onsite'
+      );
+    }
+    if (mode === 'workflow') {
+      return state.repairs.filter((r) => r.repairMode !== 'quick');
+    }
+    return state.repairs;
+  }, [state.repairs, mode]);
+
   // KPIs
-  const step1Count = state.repairs.filter((r) => r.outcome === 'active' && r.step === 1).length;
-  const step2Count = state.repairs.filter((r) => r.outcome === 'active' && r.step === 2).length;
-  const step3Count = state.repairs.filter((r) => r.outcome === 'active' && r.step === 3).length;
-  const step4Count = state.repairs.filter((r) => r.outcome === 'active' && r.step === 4).length;
-  const activeCount = state.repairs.filter((r) => r.outcome === 'active').length;
-  const completedRepairs = state.repairs.filter((r) => r.outcome === 'completed');
+  const waitingPartsCount = modeTickets.filter(
+    (r) => r.outcome === 'active' && Boolean(r.waitingForParts)
+  ).length;
+  const step1Count = modeTickets.filter(
+    (r) => r.outcome === 'active' && !r.waitingForParts && r.step === 1
+  ).length;
+  const step2Count = modeTickets.filter(
+    (r) => r.outcome === 'active' && !r.waitingForParts && r.step === 2
+  ).length;
+  const step3Count = modeTickets.filter(
+    (r) => r.outcome === 'active' && !r.waitingForParts && r.step === 3
+  ).length;
+  const step4Count = modeTickets.filter(
+    (r) => r.outcome === 'active' && !r.waitingForParts && r.step === 4
+  ).length;
+  const activeCount = modeTickets.filter((r) => r.outcome === 'active').length;
+  const completedRepairs = modeTickets.filter((r) => r.outcome === 'completed');
   const cskhPendingCount = completedRepairs.filter((r) => !r.cskhCalled).length;
-  const returnedCount = state.repairs.filter((r) => r.outcome === 'returned_unrepaired').length;
+  const returnedCount = modeTickets.filter((r) => r.outcome === 'returned_unrepaired').length;
+  const quickPendingPickupCount = modeTickets.filter(
+    (r) => r.outcome === 'active' && r.repairMode === 'quick'
+  ).length;
 
   const repairRevenue = completedRepairs.reduce((s, r) => s + r.paidAmount, 0);
   const partsCostTotal = completedRepairs.reduce(
@@ -146,34 +192,51 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
 
   const filteredTickets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return state.repairs.filter((r) => {
+    return modeTickets.filter((r) => {
       if (techFilter !== 'ALL' && r.technician !== techFilter) return false;
       if (filterMode === 'active' && r.outcome !== 'active') return false;
-      if (filterMode === 'step1' && !(r.outcome === 'active' && r.step === 1)) return false;
-      if (filterMode === 'step2' && !(r.outcome === 'active' && r.step === 2)) return false;
-      if (filterMode === 'step3' && !(r.outcome === 'active' && r.step === 3)) return false;
-      if (filterMode === 'step4' && !(r.outcome === 'active' && r.step === 4)) return false;
+      if (filterMode === 'waiting_parts' && !(r.outcome === 'active' && r.waitingForParts))
+        return false;
+      if (filterMode === 'step1' && !(r.outcome === 'active' && !r.waitingForParts && r.step === 1))
+        return false;
+      if (filterMode === 'step2' && !(r.outcome === 'active' && !r.waitingForParts && r.step === 2))
+        return false;
+      if (filterMode === 'step3' && !(r.outcome === 'active' && !r.waitingForParts && r.step === 3))
+        return false;
+      if (filterMode === 'step4' && !(r.outcome === 'active' && !r.waitingForParts && r.step === 4))
+        return false;
       if (filterMode === 'completed' && r.outcome !== 'completed') return false;
       if (filterMode === 'cskh' && !(r.outcome === 'completed' && !r.cskhCalled)) return false;
       if (filterMode === 'returned' && r.outcome !== 'returned_unrepaired') return false;
       if (q) {
-        const hay = `${r.code} ${r.customerName} ${r.customerPhone} ${r.deviceName} ${r.issue} ${r.imeiOrSn}`.toLowerCase();
+        const hay = `${r.code} ${r.customerName} ${r.customerPhone} ${r.deviceName} ${r.issue} ${r.imeiOrSn} ${r.customerAddress || ''} ${r.waitingPartName || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [state.repairs, filterMode, techFilter, searchQuery]);
+  }, [modeTickets, filterMode, techFilter, searchQuery]);
 
   const openTicketDetail = (ticket: RepairTicket) => {
     setSelectedTicketId(ticket.id);
     setHandoverPaid(ticket.paidAmount || ticket.quotedPrice || 0);
     setHandoverWarranty(ticket.warrantyMonths || 1);
+    setWaitingPartInput(ticket.waitingPartName || '');
     setUnrepairedReason('');
+  };
+
+  const handleTransferToWorkflow = (ticket: RepairTicket) => {
+    transferOnsiteToWorkflow(ticket.id);
+    setSelectedTicketId(null);
+    if (mode === 'quick' && onNavigate) {
+      onNavigate('repair-workflow');
+    }
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cName.trim() || !cDevice.trim() || !cIssue.trim()) return;
+    const resolvedMode: 'workflow' | 'quick' =
+      cServiceType === 'onsite' ? 'quick' : mode === 'quick' ? 'quick' : 'workflow';
     const created = createRepairTicket({
       customerName: cName,
       customerPhone: cPhone || '0',
@@ -185,6 +248,10 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
       quotedPrice: cQuote,
       promisedDate: cPromised || undefined,
       notes: cNotes,
+      serviceType: cServiceType,
+      repairMode: resolvedMode,
+      customerAddress: cAddress || undefined,
+      mapUrl: cMapUrl || undefined,
     });
     setCName('');
     setCPhone('');
@@ -193,6 +260,9 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
     setCImei('');
     setCQuote(0);
     setCNotes('');
+    setCAddress('');
+    setCMapUrl('');
+    setCServiceType(mode === 'quick' ? 'onsite' : 'shop');
     setCreateOpen(false);
     onCloseExternalCreate?.();
     setPrintTicket(created);
@@ -239,16 +309,34 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
     };
     return (
       <div className="space-y-1">
+        {r.serviceType === 'onsite' && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold mr-1 ${
+              r.transferredToWorkflowAt
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+            }`}
+          >
+            {r.transferredToWorkflowAt ? '📦 Đã nhận về quy trình' : '🛵 Tận nơi (Sửa nhanh)'}
+          </span>
+        )}
         {r.isWarrantyClaim && (
-          <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+          <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 mr-1">
             <RotateCcw className="h-3 w-3" />
             Bảo hành lỗi lại
           </span>
         )}
         <div>
-          <span className="inline-flex items-center rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-400">
-            {labelMap[r.step]}
-          </span>
+          {r.waitingForParts ? (
+            <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+              <Hourglass className="h-3 w-3" />
+              Chờ linh kiện{r.waitingPartName ? `: ${r.waitingPartName}` : ''}
+            </span>
+          ) : (
+            <span className="inline-flex items-center rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-400">
+              {labelMap[r.step]}
+            </span>
+          )}
         </div>
       </div>
     );
@@ -263,26 +351,33 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
             {mode === 'storage'
               ? 'Kho máy sửa chữa'
               : mode === 'quick'
-              ? 'Sửa chữa nhanh'
-              : 'Dịch vụ sửa chữa'}
+              ? 'Sửa chữa nhanh & Khách tận nơi'
+              : 'Quy trình sửa chữa'}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Tiếp nhận, kiểm tra &amp; báo giá, sửa chữa, test QC 11 tiêu chí, bàn giao bảo hành và chăm sóc khách hàng
+            {mode === 'quick'
+              ? 'Tự động tiếp nhận khách sửa tận nơi · Bấm "Nhận máy về" để chuyển thẳng về Quy trình sửa chữa'
+              : 'Tiếp nhận, báo giá, Chờ linh kiện, sửa chữa, test QC 11 tiêu chí, bàn giao bảo hành & tự động báo Telegram'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              setCServiceType(mode === 'quick' ? 'onsite' : 'shop');
+              setCreateOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Lập phiếu tiếp nhận mới</span>
+            <span>
+              {mode === 'quick' ? 'Nhận sửa nhanh / Tận nơi' : 'Lập phiếu tiếp nhận mới'}
+            </span>
           </button>
           <button
             type="button"
-            onClick={() => setHistoryPhone(state.repairs[0]?.customerPhone || null)}
+            onClick={() => setHistoryPhone(modeTickets[0]?.customerPhone || state.repairs[0]?.customerPhone || null)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131c2b] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <History className="h-3.5 w-3.5" />
@@ -299,9 +394,32 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
         </div>
       </div>
 
+      {mode === 'quick' && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="space-y-0.5">
+            <div className="font-bold text-amber-300">
+              Luồng tự động Khách sửa tận nơi ({quickPendingPickupCount} máy đang ở mục Sửa nhanh)
+            </div>
+            <div className="text-slate-300">
+              Mọi khách sửa tận nơi (tạo tại đây hoặc đăng từ Kênh Chat kèo ngoài) tự động vào mục này. Nếu cần mang về tiệm xử lý chuyên sâu, bấm <strong className="text-white">Nhận máy về</strong> để chuyển trực tiếp sang <strong className="text-amber-300">Quy trình sửa chữa</strong>.
+            </div>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('repair-workflow')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-[#111927] px-3 py-1.5 font-semibold text-amber-300 hover:bg-amber-500 hover:text-slate-950 whitespace-nowrap"
+            >
+              <span>Mở Quy trình sửa chữa</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 7 Summary KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <div className="rounded-xl border border-cyan-500/35 bg-white dark:bg-[#111927] p-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+        <div className="rounded-xl border border-cyan-500/35 bg-white dark:bg-[#111927] p-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <Inbox className="h-4 w-4 text-cyan-400" />
             <span>Mới tiếp nhận</span>
@@ -310,34 +428,51 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
           <div className="text-[11px] text-slate-400 mt-0.5">Chờ KTV kiểm tra</div>
         </div>
 
-        <div className="rounded-xl border border-amber-500/35 bg-white dark:bg-[#111927] p-4">
+        <div className="rounded-xl border border-sky-500/35 bg-white dark:bg-[#111927] p-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
-            <FileSearch className="h-4 w-4 text-amber-400" />
-            <span>Chờ duyệt báo giá</span>
+            <FileSearch className="h-4 w-4 text-sky-400" />
+            <span>Chờ báo giá</span>
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums">{step2Count}</div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Đang đợi khách xác nhận</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Đợi khách duyệt giá</div>
         </div>
 
-        <div className="rounded-xl border border-indigo-500/35 bg-white dark:bg-[#111927] p-4">
+        <button
+          type="button"
+          onClick={() => setFilterMode(filterMode === 'waiting_parts' ? 'ALL' : 'waiting_parts')}
+          className={`text-left rounded-xl border p-3.5 transition-colors ${
+            filterMode === 'waiting_parts'
+              ? 'border-amber-400 bg-amber-500/15'
+              : 'border-amber-500/45 bg-white dark:bg-[#111927] hover:border-amber-400'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-xs text-amber-400 font-semibold">
+            <Hourglass className="h-4 w-4 text-amber-400" />
+            <span>Chờ linh kiện</span>
+          </div>
+          <div className="mt-2 text-2xl font-bold tabular-nums text-amber-300">{waitingPartsCount}</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Đang đợi hàng / linh kiện</div>
+        </button>
+
+        <div className="rounded-xl border border-indigo-500/35 bg-white dark:bg-[#111927] p-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <Wrench className="h-4 w-4 text-indigo-400" />
             <span>Đang sửa chữa</span>
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums">{step3Count}</div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Đang tháo lắp &amp; thay thế</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Đang tháo lắp &amp; thay</div>
         </div>
 
-        <div className="rounded-xl border border-pink-500/35 bg-white dark:bg-[#111927] p-4">
+        <div className="rounded-xl border border-pink-500/35 bg-white dark:bg-[#111927] p-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <CheckCircle2 className="h-4 w-4 text-pink-400" />
             <span>QC Đạt / Chờ giao</span>
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums">{step4Count}</div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Sẵn sàng bàn giao khách</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Sẵn sàng bàn giao</div>
         </div>
 
-        <div className="rounded-xl border border-emerald-500/35 bg-white dark:bg-[#111927] p-4">
+        <div className="rounded-xl border border-emerald-500/35 bg-white dark:bg-[#111927] p-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <DollarSign className="h-4 w-4 text-emerald-400" />
             <span>Doanh thu sửa</span>
@@ -350,7 +485,7 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border border-teal-500/35 bg-white dark:bg-[#111927] p-4">
+        <div className="rounded-xl border border-teal-500/35 bg-white dark:bg-[#111927] p-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <TrendingUp className="h-4 w-4 text-teal-400" />
             <span>Lợi nhuận sửa</span>
@@ -359,7 +494,7 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
             {formatShortTrieu(repairProfit)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-            Giá vốn LK: {formatShortTrieu(partsCostTotal)}
+            Vốn LK: {formatShortTrieu(partsCostTotal)}
           </div>
         </div>
       </div>
@@ -378,52 +513,49 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
         <div className="text-[11px] text-slate-400 mt-0.5">Hỏi thăm sau sửa chữa</div>
       </button>
 
-      {/* 6-Step Standard Repair Pipeline */}
+      {/* 6-Step Standard Repair Pipeline + Waiting Parts Stage */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111927] p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-semibold tracking-wide text-slate-400">
-            SƠ ĐỒ QUY TRÌNH SỬA CHỮA 6 BƯỚC CHUẨN
+            SƠ ĐỒ QUY TRÌNH SỬA CHỮA 6 BƯỚC &amp; CHỜ LINH KIỆN (TỰ ĐỘNG BÁO TELEGRAM)
           </span>
           <span className="text-[11px] font-semibold text-amber-400">
-            BẤM VÀO BƯỚC ĐỂ LỌC DANH SÁCH
+            BẤM VÀO KHÂU ĐỂ LỌC DANH SÁCH
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {STEP_DEFINITIONS.map((def) => {
-            const filterKey =
-              def.step === 5 ? 'completed' : def.step === 6 ? 'cskh' : `step${def.step}`;
-            const count =
-              def.step === 1
-                ? step1Count
-                : def.step === 2
-                ? step2Count
-                : def.step === 3
-                ? step3Count
-                : def.step === 4
-                ? step4Count
-                : def.step === 5
-                ? completedRepairs.length
-                : cskhPendingCount;
-            const active = filterMode === filterKey;
-
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {[
+            { key: 'step1', label: 'BƯỚC 1', title: '1. Tiếp nhận máy', subtitle: 'In biên nhận + QR', count: step1Count, isWait: false },
+            { key: 'step2', label: 'BƯỚC 2', title: '2. Kiểm tra & Báo giá', subtitle: 'Đồng ý / Từ chối', count: step2Count, isWait: false },
+            { key: 'waiting_parts', label: 'KHÂU ĐẶC BIỆT', title: 'Chờ linh kiện', subtitle: 'Đợi linh kiện về', count: waitingPartsCount, isWait: true },
+            { key: 'step3', label: 'BƯỚC 3', title: '3. Sửa & Tiến độ', subtitle: 'Thay LK, tháo lắp', count: step3Count, isWait: false },
+            { key: 'step4', label: 'BƯỚC 4', title: '4. Test lại máy (QC)', subtitle: '11 tiêu chí kiểm tra', count: step4Count, isWait: false },
+            { key: 'completed', label: 'BƯỚC 5', title: '5. Bàn giao & Bảo hành', subtitle: 'Thu tiền, xuất phiếu', count: completedRepairs.length, isWait: false },
+            { key: 'cskh', label: 'BƯỚC 6', title: '6. Chăm sóc sau bán', subtitle: 'Hỏi thăm, bảo dưỡng', count: cskhPendingCount, isWait: false },
+          ].map((stage) => {
+            const active = filterMode === stage.key;
             return (
               <button
-                key={def.step}
+                key={stage.key}
                 type="button"
-                onClick={() => setFilterMode(active ? 'ALL' : filterKey)}
-                className={`text-left rounded-xl border p-3 transition-colors ${
+                onClick={() => setFilterMode(active ? 'ALL' : stage.key)}
+                className={`text-left rounded-xl border p-2.5 transition-colors ${
                   active
                     ? 'border-amber-500 bg-amber-500/15'
+                    : stage.isWait
+                    ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-400'
                     : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#152033] hover:border-slate-600'
                 }`}
               >
-                <div className="text-[10px] font-semibold text-slate-400">BƯỚC {def.step}</div>
+                <div className={`text-[10px] font-semibold ${stage.isWait ? 'text-amber-400' : 'text-slate-400'}`}>
+                  {stage.label}
+                </div>
                 <div className="mt-1 text-xs font-bold text-slate-900 dark:text-white truncate">
-                  {def.title}
+                  {stage.title}
                 </div>
                 <div className="mt-1 text-[11px] text-amber-400 tabular-nums">
-                  {def.subtitle} ({count})
+                  {stage.subtitle} ({stage.count})
                 </div>
               </button>
             );
@@ -433,10 +565,11 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
         {/* Filter Chips */}
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {[
-            ['ALL', `Tất cả (${state.repairs.length})`],
+            ['ALL', `Tất cả (${modeTickets.length})`],
             ['active', `Đang xử lý (${activeCount})`],
             ['step1', `1. Tiếp nhận (${step1Count})`],
             ['step2', `2. Báo giá (${step2Count})`],
+            ['waiting_parts', `⏳ Chờ linh kiện (${waitingPartsCount})`],
             ['step3', `3. Đang sửa (${step3Count})`],
             ['step4', `4. Chờ QC (${step4Count})`],
             ['completed', `5. Đã giao (${completedRepairs.length})`],
@@ -526,48 +659,66 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
           </div>
 
           <div className="overflow-x-auto pb-2">
-            <div className="grid grid-cols-6 gap-3 min-w-[1260px]">
-              {STEP_DEFINITIONS.map((col) => {
+            <div className="grid grid-cols-7 gap-2.5 min-w-[1470px]">
+              {(
+                [
+                  { id: 1 as const, step: 1 as RepairStep, badge: 'BƯỚC 1', title: 'Tiếp nhận máy', isWaiting: false },
+                  { id: 2 as const, step: 2 as RepairStep, badge: 'BƯỚC 2', title: 'Kiểm tra & Báo giá', isWaiting: false },
+                  { id: 'waiting_parts' as const, step: null, badge: 'ĐỢI HÀNG', title: 'Chờ linh kiện', isWaiting: true },
+                  { id: 3 as const, step: 3 as RepairStep, badge: 'BƯỚC 3', title: 'Sửa & Tiến độ', isWaiting: false },
+                  { id: 4 as const, step: 4 as RepairStep, badge: 'BƯỚC 4', title: 'Test lại máy (QC)', isWaiting: false },
+                  { id: 5 as const, step: 5 as RepairStep, badge: 'BƯỚC 5', title: 'Bàn giao & Bảo hành', isWaiting: false },
+                  { id: 6 as const, step: 6 as RepairStep, badge: 'BƯỚC 6', title: 'Chăm sóc sau bán', isWaiting: false },
+                ] as const
+              ).map((col) => {
                 const colTickets = filteredTickets.filter((r) => {
                   if (r.outcome === 'returned_unrepaired') return false;
+                  if (col.isWaiting) return r.outcome === 'active' && Boolean(r.waitingForParts);
+                  if (r.waitingForParts && r.outcome === 'active') return false;
                   if (col.step === 5) return r.step === 5 && !(r.outcome === 'completed' && r.cskhCalled);
                   if (col.step === 6) return r.step === 6 || (r.outcome === 'completed' && r.cskhCalled);
                   return r.step === col.step;
                 });
-                const isOver = dragOverStep === col.step;
+                const isOver = dragOverTarget === col.id;
 
                 return (
                   <div
-                    key={col.step}
+                    key={String(col.id)}
                     onDragOver={(e) => {
                       e.preventDefault();
-                      if (dragOverStep !== col.step) setDragOverStep(col.step);
+                      if (dragOverTarget !== col.id) setDragOverTarget(col.id);
                     }}
                     onDragLeave={() => {
-                      if (dragOverStep === col.step) setDragOverStep(null);
+                      if (dragOverTarget === col.id) setDragOverTarget(null);
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
                       const ticketId = e.dataTransfer.getData('text/plain') || draggingTicketId;
-                      setDragOverStep(null);
+                      setDragOverTarget(null);
                       setDraggingTicketId(null);
                       if (ticketId) {
-                        advanceRepairStep(ticketId, col.step);
+                        if (col.isWaiting) {
+                          setRepairWaitingParts(ticketId, true);
+                        } else if (col.step) {
+                          advanceRepairStep(ticketId, col.step);
+                        }
                       }
                     }}
                     className={`flex flex-col rounded-xl border p-2.5 min-h-[420px] transition-colors ${
                       isOver
                         ? 'border-amber-500 bg-amber-500/10'
+                        : col.isWaiting
+                        ? 'border-amber-500/40 bg-amber-500/5'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-[#0e1523]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 px-1 pb-2.5 mb-2 border-b border-slate-200 dark:border-slate-800">
                       <div className="min-w-0">
                         <div className="text-[10px] font-semibold text-amber-400">
-                          BƯỚC {col.step}
+                          {col.badge}
                         </div>
                         <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                          {col.title.replace(/^\d+\.\s*/, '')}
+                          {col.title}
                         </div>
                       </div>
                       <span className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
@@ -592,7 +743,7 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                             }}
                             onDragEnd={() => {
                               setDraggingTicketId(null);
-                              setDragOverStep(null);
+                              setDragOverTarget(null);
                             }}
                             className={`group rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131c2b] p-3 space-y-2 shadow-sm cursor-grab active:cursor-grabbing hover:border-amber-500/60 transition-colors ${
                               draggingTicketId === t.id ? 'opacity-50' : ''
@@ -604,6 +755,11 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                                 {t.code}
                               </span>
                               <div className="flex items-center gap-1">
+                                {t.serviceType === 'onsite' && (
+                                  <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">
+                                    Tận nơi
+                                  </span>
+                                )}
                                 {t.isWarrantyClaim && (
                                   <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300">
                                     BH
@@ -634,6 +790,50 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                               </div>
                             </button>
 
+                            {t.waitingForParts && (
+                              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-300 space-y-1">
+                                <div className="font-semibold truncate">
+                                  ⏳ Chờ: {t.waitingPartName || 'Linh kiện về'}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setRepairWaitingParts(t.id, false)}
+                                  className="w-full rounded bg-emerald-600/90 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500"
+                                >
+                                  Đã có LK → Sửa tiếp
+                                </button>
+                              </div>
+                            )}
+
+                            {t.serviceType === 'onsite' && t.repairMode === 'quick' && (
+                              <div className="space-y-1 pt-0.5">
+                                {(t.customerAddress || isSafeHttpUrl(t.mapUrl)) && (
+                                  <div className="flex items-center justify-between gap-1 text-[10px] text-sky-300">
+                                    <span className="truncate">{t.customerAddress || 'Vị trí tận nơi'}</span>
+                                    {isSafeHttpUrl(t.mapUrl) && (
+                                      <a
+                                        href={t.mapUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-0.5 shrink-0 font-semibold text-sky-400 hover:underline"
+                                      >
+                                        <MapPin className="h-3 w-3" />
+                                        <span>Map</span>
+                                      </a>
+                                    )}
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleTransferToWorkflow(t)}
+                                  className="w-full inline-flex items-center justify-center gap-1 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                                >
+                                  <PackageCheck className="h-3.5 w-3.5" />
+                                  <span>Nhận máy về (Quy trình)</span>
+                                </button>
+                              </div>
+                            )}
+
                             {t.partsUsed.length > 0 && (
                               <div className="flex flex-wrap gap-1 pt-0.5">
                                 {t.partsUsed.slice(0, 3).map((pu, idx) => (
@@ -656,28 +856,38 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                             <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-200/70 dark:border-slate-800/70 text-[10px] text-slate-400">
                               <span className="truncate">{t.technician}</span>
                               <div className="flex items-center gap-1 shrink-0">
-                                {col.step > 1 && (
+                                {!col.isWaiting && col.step && col.step > 1 && (
                                   <button
                                     type="button"
                                     title="Lùi 1 bước"
                                     onClick={() =>
-                                      advanceRepairStep(t.id, (col.step - 1) as RepairStep)
+                                      advanceRepairStep(t.id, ((col.step as number) - 1) as RepairStep)
                                     }
                                     className="rounded border border-slate-300 dark:border-slate-700 p-0.5 hover:border-amber-500 hover:text-amber-400"
                                   >
                                     <ChevronLeft className="h-3.5 w-3.5" />
                                   </button>
                                 )}
-                                {col.step < 6 && (
+                                {!col.isWaiting && col.step && col.step < 6 && (
                                   <button
                                     type="button"
                                     title="Sang bước tiếp theo"
                                     onClick={() =>
-                                      advanceRepairStep(t.id, (col.step + 1) as RepairStep)
+                                      advanceRepairStep(t.id, ((col.step as number) + 1) as RepairStep)
                                     }
                                     className="rounded border border-slate-300 dark:border-slate-700 p-0.5 hover:border-amber-500 hover:text-amber-400"
                                   >
                                     <ChevronRight className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                {!col.isWaiting && t.outcome === 'active' && (
+                                  <button
+                                    type="button"
+                                    title="Chuyển sang Chờ linh kiện"
+                                    onClick={() => setRepairWaitingParts(t.id, true)}
+                                    className="rounded border border-amber-500/40 bg-amber-500/10 p-0.5 text-amber-400 hover:bg-amber-500 hover:text-slate-950"
+                                  >
+                                    <Hourglass className="h-3.5 w-3.5" />
                                   </button>
                                 )}
                                 <button
@@ -804,7 +1014,17 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                       )}
                     </td>
                     <td className="py-3 px-4 align-top text-right">
-                      <div className="inline-flex items-center gap-1">
+                      <div className="inline-flex items-center gap-1 flex-wrap justify-end">
+                        {r.serviceType === 'onsite' && r.repairMode === 'quick' && (
+                          <button
+                            type="button"
+                            onClick={() => handleTransferToWorkflow(r)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
+                          >
+                            <PackageCheck className="h-3.5 w-3.5" />
+                            <span>Nhận máy về</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openTicketDetail(r)}
@@ -861,11 +1081,39 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
           setCreateOpen(false);
           onCloseExternalCreate?.();
         }}
-        title="Lập phiếu tiếp nhận sửa chữa mới"
-        subtitle="Bước 1: Tiếp nhận thiết bị, ghi nhận lỗi & in biên nhận cho khách"
+        title={
+          cServiceType === 'onsite'
+            ? 'Tiếp nhận khách sửa tận nơi (Sửa chữa nhanh)'
+            : 'Lập phiếu tiếp nhận sửa chữa mới'
+        }
+        subtitle="Khách sửa tận nơi tự động vào Sửa chữa nhanh; bấm Nhận máy về để chuyển thẳng sang Quy trình sửa chữa"
         maxWidth="xl"
       >
         <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523] p-3">
+            <div>
+              <label className="block font-medium text-slate-400 mb-1">
+                Hình thức sửa chữa
+              </label>
+              <select
+                value={cServiceType}
+                onChange={(e) => setCServiceType(e.target.value as JobLocationType)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-semibold"
+              >
+                <option value="shop">Tại cửa hàng (Quy trình chuẩn)</option>
+                <option value="onsite">Sửa tận nơi → Tự động vào Sửa chữa nhanh</option>
+              </select>
+            </div>
+            <div className="flex items-end text-[11px] text-slate-400">
+              {cServiceType === 'onsite' ? (
+                <span className="text-amber-300">
+                  🛵 Phiếu tận nơi sẽ vào mục Sửa chữa nhanh. Khi lấy máy về tiệm, bấm &quot;Nhận máy về&quot; để chuyển sang Quy trình sửa chữa.
+                </span>
+              ) : (
+                <span>🔧 Phiếu tại tiệm sẽ đi thẳng vào Quy trình sửa chữa 6 bước + Chờ linh kiện.</span>
+              )}
+            </div>
+          </div>
           <div>
             <label className="block font-medium text-slate-400 mb-1">
               Chọn nhanh khách thân thiết / thợ / khách cũ (tuỳ chọn)
@@ -1061,6 +1309,47 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
             </div>
           </div>
 
+          {cServiceType === 'onsite' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-sky-500/35 bg-sky-500/5 p-3">
+              <div>
+                <label className="block font-medium text-slate-400 mb-1">
+                  Địa chỉ khách hàng tận nơi
+                </label>
+                <input
+                  type="text"
+                  value={cAddress}
+                  onChange={(e) => setCAddress(e.target.value)}
+                  placeholder="VD: 123 Nguyễn An Ninh, Dĩ An..."
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-medium text-slate-400">Link Google Maps</label>
+                  {cAddress.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const gen = sanitizeMapUrl(undefined, cAddress);
+                        if (gen) setCMapUrl(gen);
+                      }}
+                      className="text-[11px] font-semibold text-amber-400 hover:underline"
+                    >
+                      Tạo link từ địa chỉ
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="url"
+                  value={cMapUrl}
+                  onChange={(e) => setCMapUrl(e.target.value)}
+                  placeholder="https://maps.app.goo.gl/..."
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                />
+              </div>
+            </div>
+          )}
+
           <div>
             <label className="block font-medium text-slate-400 mb-1">Ghi chú ngoại quan / phụ kiện kèm theo</label>
             <textarea
@@ -1107,10 +1396,44 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
       >
         {selectedTicket && (
           <div className="space-y-5 text-xs">
+            {/* Onsite Pickup Transfer Banner */}
+            {selectedTicket.serviceType === 'onsite' && selectedTicket.repairMode === 'quick' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/45 bg-emerald-500/10 p-3.5">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+                    <MapPin className="h-4 w-4" />
+                    <span>Khách sửa tận nơi (Đang ở mục Sửa chữa nhanh)</span>
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    {selectedTicket.customerAddress || 'Chưa ghi địa chỉ cụ thể'}
+                    {isSafeHttpUrl(selectedTicket.mapUrl) && (
+                      <a
+                        href={selectedTicket.mapUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ml-2 inline-flex items-center gap-1 text-sky-400 font-semibold hover:underline"
+                      >
+                        <span>Mở Google Maps</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleTransferToWorkflow(selectedTicket)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500"
+                >
+                  <PackageCheck className="h-4 w-4" />
+                  <span>Nhận máy về (Chuyển Quy trình sửa chữa)</span>
+                </button>
+              </div>
+            )}
+
             {/* Step switcher */}
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {STEP_DEFINITIONS.map((s) => {
-                const active = selectedTicket.step === s.step;
+                const active = selectedTicket.step === s.step && !selectedTicket.waitingForParts;
                 return (
                   <button
                     key={s.step}
@@ -1128,6 +1451,63 @@ export const RepairWorkflowView: React.FC<RepairWorkflowViewProps> = ({
                 );
               })}
             </div>
+
+            {/* Waiting for Parts Control */}
+            {selectedTicket.outcome === 'active' && (
+              <div
+                className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                  selectedTicket.waitingForParts
+                    ? 'border-amber-500/60 bg-amber-500/15'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e1523]'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Hourglass className="h-4 w-4 text-amber-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      {selectedTicket.waitingForParts
+                        ? `Đang ở trạng thái: CHỜ LINH KIỆN${
+                            selectedTicket.waitingPartName
+                              ? ` (${selectedTicket.waitingPartName})`
+                              : ''
+                          }`
+                        : 'Khâu Chờ linh kiện (Tạm giữ máy đợi đặt hàng/linh kiện về)'}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Mọi thay đổi trạng thái đều tự động báo ngay về Bot Telegram theo thời gian thực
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
+                  <input
+                    type="text"
+                    value={waitingPartInput}
+                    onChange={(e) => setWaitingPartInput(e.target.value)}
+                    placeholder="Tên linh kiện đang chờ (VD: Màn hình 15.6 FHD)..."
+                    className="min-w-[210px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5"
+                  />
+                  {selectedTicket.waitingForParts ? (
+                    <button
+                      type="button"
+                      onClick={() => setRepairWaitingParts(selectedTicket.id, false)}
+                      className="rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
+                    >
+                      Đã có linh kiện → Tiếp tục sửa
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRepairWaitingParts(selectedTicket.id, true, waitingPartInput)
+                      }
+                      className="rounded-lg bg-amber-500 px-3.5 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
+                    >
+                      Chuyển sang Chờ linh kiện
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Diagnosis, Tech & Quote */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-4 bg-slate-50 dark:bg-[#0e1523]">

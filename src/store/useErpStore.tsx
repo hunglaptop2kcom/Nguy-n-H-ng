@@ -918,7 +918,50 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeActor, appendLog, notify]
   );
 
-  // (triggerRealtimeTelegramPush moved above Repairs section)
+  const triggerRealtimeTelegramPush = useCallback(
+    (nextState: ErpState, headline: string, extraDetailLines?: string[]) => {
+      if (nextState.settings.telegramRealtimeEnabled === false) return;
+      const text = buildRealtimeTelegramReport(nextState, headline, extraDetailLines);
+      const targetChatId = (nextState.settings.telegramChatId || '').trim();
+      void (async () => {
+        let delivered = false;
+        let errMsg: string | undefined;
+        try {
+          const res = await authFetch('/api/telegram/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text,
+              chatId: targetChatId || undefined,
+            }),
+          });
+          const data = (await res.json()) as { ok?: boolean; error?: string };
+          if (res.ok && data.ok) {
+            delivered = true;
+          } else {
+            errMsg = data.error || 'Lỗi gửi realtime Telegram';
+          }
+        } catch {
+          errMsg = 'Lỗi mạng Telegram';
+        }
+        const entry: TelegramReportLog = {
+          id: generateId('tg'),
+          type: 'realtime',
+          title: `Realtime: ${headline}`,
+          preview: text,
+          chatId: targetChatId || 'Mặc định server',
+          delivered,
+          error: errMsg,
+          createdAt: new Date().toISOString(),
+        };
+        setState((curr) => ({
+          ...curr,
+          telegramReports: [entry, ...(curr.telegramReports || [])].slice(0, 50),
+        }));
+      })();
+    },
+    []
+  );
 
   // --- Repairs ---
   const createRepairTicket = useCallback(
@@ -1924,50 +1967,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [appendLog, notify, state.settings.telegramChatId]
   );
 
-  const triggerRealtimeTelegramPush = useCallback(
-    (nextState: ErpState, headline: string, extraDetailLines?: string[]) => {
-      if (nextState.settings.telegramRealtimeEnabled === false) return;
-      const text = buildRealtimeTelegramReport(nextState, headline, extraDetailLines);
-      const targetChatId = (nextState.settings.telegramChatId || '').trim();
-      void (async () => {
-        let delivered = false;
-        let errMsg: string | undefined;
-        try {
-          const res = await authFetch('/api/telegram/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text,
-              chatId: targetChatId || undefined,
-            }),
-          });
-          const data = (await res.json()) as { ok?: boolean; error?: string };
-          if (res.ok && data.ok) {
-            delivered = true;
-          } else {
-            errMsg = data.error || 'Lỗi gửi realtime Telegram';
-          }
-        } catch {
-          errMsg = 'Lỗi mạng Telegram';
-        }
-        const entry: TelegramReportLog = {
-          id: generateId('tg'),
-          type: 'realtime',
-          title: `Realtime: ${headline}`,
-          preview: text,
-          chatId: targetChatId || 'Mặc định server',
-          delivered,
-          error: errMsg,
-          createdAt: new Date().toISOString(),
-        };
-        setState((curr) => ({
-          ...curr,
-          telegramReports: [entry, ...(curr.telegramReports || [])].slice(0, 50),
-        }));
-      })();
-    },
-    []
-  );
+
 
   const setStaffWorkStatus = useCallback(
     (staffId: string, workStatus: StaffWorkStatus, workStatusNote?: string) => {
